@@ -351,6 +351,16 @@
       "pluginName": "core-skills",
       "installedAt": "2026-11-20T16:12:19.344Z",
       "updatedAt": "2026-11-20T16:12:19.344Z"
+    },
+    "gemini-frontend-design": {
+      "source": "google-gemini/demolab",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/google-gemini/demolab.git",
+      "ref": "main",
+      "skillPath": "skills/gemini-frontend-design/SKILL.md",
+      "skillFolderHash": "f7bc01bee43b2fc33251eb2dbf72d513e58cec70",
+      "installedAt": "2026-11-24T16:33:41.846Z",
+      "updatedAt": "2026-11-24T16:33:41.846Z"
     }
   },
   "dismissed": {}
