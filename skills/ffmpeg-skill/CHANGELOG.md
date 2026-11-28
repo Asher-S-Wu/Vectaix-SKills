@@ -6,6 +6,760 @@
 
 (nothing yet)
 
+## 4.24.0
+
+_Automated release: version and notes generated from pull requests merged since 4.23.0._
+
+### Changed
+
+- `render.py` encodes a project of one uncut clip whose stages are fit, captions and loudness before a
+  platform export (a `--template` render with `--cues`) once instead of once per stage: fit, caption and
+  loudness plan their own filters, the captions against the frame fit plans and the loudness on the
+  source, and the export reads the source through them. One lossy generation instead of three, and on a
+  30 s 1080p reels render 56 % of the time with the machine loaded (31 % in two runs on a quieter machine). The result's `render_path` says `fused` or `staged`
+  and `render_path_reason` why a project was staged; `--staged` keeps one file per stage (#357).
+- feat: render.py encodes a template render in one pass (#357) (#785)
+
+## 4.23.0
+
+_Automated release: version and notes generated from pull requests merged since 4.22.5._
+
+### Added
+
+- `render.py --preview`: the whole project laid out at its own frame (every stage at the `--fast` preset), then
+  made small by `proxy.py` (the short side 540, never enlarged) as `<output>_preview.mp4`; the output itself is
+  not written, the check stage is not run, and the result says `preview: true` (#581). It refuses
+  `--compare-project`, which checks a full-size delivered render.
+- `cut.py --audition DIR [--audition-seconds 2]`: a small clip of each join and `DIR/index.json`, cut from the
+  written cut, so a stream copy is heard at the keyframes it joined on; `audition.path` names the cut's mode (#581).
+- `render.py` results and dry runs list `clips`: each clip's `speed_factor` and, for a one-clip project, the fit
+  stage's `crop` or `placed`; the fit stage's `timing` too (#581).
+- `fit.py --fit pad` and `--fit blur` report where the picture lands in the frame as `placed` in dry-run JSON,
+  plans and results (#581).
+- feat: render.py --preview, cut.py --audition, each clip's decisions and fit's placed (#581) (#783)
+- chore(deps): codeql-action 4.39.5 (init, analyze, upload-sarif) and scorecard-action 2.6.0 together (#799)
+
+## 4.22.5
+
+_Automated release: version and notes generated from pull requests merged since 4.22.4._
+
+### Fixed
+
+- `caption.py` ends a cue with the picture: the default `--min-duration` no longer lengthens a short last cue past the input's picture, and a cue whose own end is past it is held there too, so `--mode mux` no longer writes a container longer than its picture (a 3.13 s picture was muxed into 3.8 s) and a burn's adjusted SRT names no time past the last frame. Each held cue is named in a note (#776).
+- fix: a cue the minimum duration would carry past the picture ends with the picture (#776) (#798)
+
+## 4.22.4
+
+_Automated release: version and notes generated from pull requests merged since 4.22.3._
+
+### Fixed
+
+- `caption.py` keeps a cue whose text is only full-width or other non-ASCII digits before a timing
+  line with no blank line above it; it was taken for the next cue's index and lost from every copy
+  the tool wrote (#765). A timing line written in such digits, which FFmpeg's SRT reader cannot
+  read, is refused as `kind: input` before any command, dry runs included, with a hint to write
+  the times in ASCII digits. A `--color` alpha and a `.cube` LUT written in such digits are
+  refused the same way instead of failing inside FFmpeg.
+- fix: subtitle and timing readers take ASCII digits only, as FFmpeg does (#765) (#796)
+
+## 4.22.3
+
+_Automated release: version and notes generated from pull requests merged since 4.22.2._
+
+### Changed
+
+- `overlay.py` no longer takes `--emoji-assets`, `--emoji-scale` or `--emoji-max`: they never had an effect there (it draws text with drawtext), were deprecated in 4.20.2, and are removed after one whole minor as the beta rule says. `caption.py` and `graphics.py` keep them (#749). The warning code `deprecated_option`, which only they recorded, leaves `contract --json`'s `diagnostic_codes`.
+- fix: overlay.py's three emoji options are removed, as the beta rule set for 4.22 (#749) (#797)
+
+## 4.22.2
+
+_Automated release: version and notes generated from pull requests merged since 4.22.1._
+
+### Fixed
+
+- The installer removes the `ffmpeg-skill.bak-<pid>` an interrupted upgrade left next to the skill, which agents loaded as a second copy (#717, thanks @thejesh23).
+- fix: the installer removes an interrupted upgrade's ffmpeg-skill.bak-<pid> (carries #717) (#794)
+
+## 4.22.1
+
+_Automated release: version and notes generated from pull requests merged since 4.22.0._
+
+### Fixed
+
+- A sound-only decode of an MPEG-TS or MPEG-PS counts from the file's start, as the picture does since #766: `decode_pcm_mono` (so `sync.py`, `scenes.py`, `multicam.py`), silencedetect times (`silence.py`'s cut levels, `metadata.py --auto-chapters`), `waveform.py`'s stills, `caption.py`'s karaoke energy split and the WAV an ASR engine transcribes all read the file's clock now (#787).
+- `sync.py --replace-audio` counts the second file's sound from the file's start too, and `-copyts` no longer drags the reference's own start into the written picture: a `.ts` reference at 1.467 s kept its picture there beside a sound at 0, and a trimmed head was padded back (#787).
+- A sound-only render of an MPEG-TS or MPEG-PS counts from the file's start too: on a `.ts`, `.m2ts` or `.mpg` whose sound starts after its picture, `cut.py`, `loudness.py`, `audio.py` and `silence.py` wrote a `.wav` without the sound's lead (a burst at 1.0 s came out at 0.72 s), and `check.py --content` put each dropout that much early (#787).
+- `loop.py` on an MPEG-PS whose sound starts late keeps its first repeat whole: the concat demuxer gives such a file's video no start time, so the sound's lead was cut off the first repeat (15.72 s for 16 s, `verified: false`) (#787).
+- fix: a sound-only render of MPEG-TS or MPEG-PS counts from the file's start too (#787) (#793)
+- docs: troubleshoot the installed skill copy (carries #719) (#795)
+
+## 4.22.0
+
+_Automated release: version and notes generated from pull requests merged since 4.21.1._
+
+### Added
+
+- `check.py --change-grid 32|64|96` (with `--expect-changed`): the frame in finer tiles, 30 or 20 px
+  at 1080p, each grid with its own floor (24, 32, 48), so a change smaller than a 60x60 tile is
+  found; the row names the grid (`floor 32 on 64x36 tiles`) and `change_scope.tile` holds it. A
+  grid whose tiles would be under 20 px is refused (#442).
+- The change floor surveyed across libx264, libx265, libsvtav1, libaom-av1, libvpx-vp9 and ProRes
+  at 1080p, 720p and 480p (`tests/change_floor_survey.py`, `docs/design-decisions.md`): the
+  default of 24 stays. Hardware encoders were not measured.
+
+### Changed
+
+- `check.py --change-floor` without `--expect-changed` is refused, as `--change-grid` is: neither is
+  used without it (before, the floor was taken and ignored) (#442).
+- feat: check.py --change-grid and the change floor surveyed across encoders (#442) (#768)
+
+## 4.21.1
+
+_Automated release: version and notes generated from pull requests merged since 4.21.0._
+
+### Fixed
+
+- A sound-only decode of an MPEG-TS or MPEG-PS counts from the file's start, as the picture does since #766: `decode_pcm_mono` (so `sync.py`, `scenes.py`, `multicam.py`), silencedetect times (`silence.py`'s cut levels, `metadata.py --auto-chapters`), `waveform.py`'s stills, `caption.py`'s karaoke energy split and the WAV an ASR engine transcribes all read the file's clock now (#787).
+- `sync.py --replace-audio` counts the second file's sound from the file's start too, and `-copyts` no longer drags the reference's own start into the written picture: a `.ts` reference at 1.467 s kept its picture there beside a sound at 0, and a trimmed head was padded back (#787).
+- fix: a sound-only decode of an MPEG-TS or MPEG-PS counts from the file's start (#787) (#792)
+
+## 4.21.0
+
+_Automated release: version and notes generated from pull requests merged since 4.20.3._
+
+### Changed
+
+- `crop.py` is folded into `fit.py` (#683): `fit.py --rect W:H:X:Y` cuts an exact pixel box with no scaling (`--rect W:H` is centred) and writes the file `crop.py` writes. `crop.py` stays as an alias (`alias_of: fit` in the contract): every command, its MCP name and its arguments keep working, and it leaves the tool count (now 41), SKILL.md's table and `tools/list`. `crop.py` also takes `--rect W:H:X:Y`, and `--width W --height H` without `--x/--y` (or with `--center`) is a centred box (#676). `cropdetect.py` now hands its rectangle on as `fit.py --rect`.
+- feat: fold crop.py into fit.py as fit.py --rect, crop an alias (#683) (#769)
+
+## 4.20.3
+
+_Automated release: version and notes generated from pull requests merged since 4.20.2._
+
+### Fixed
+
+- `render.py --export-timeline` no longer names FCPXML formats like `FFVideoFormat1080p` (a name with no frame rate, which Final Cut Pro 13 warned about on import). Each format states its source's colour space instead: Rec. 2020 PQ or HLG from the transfer, Rec. 709 otherwise (#731).
+- fix: FCPXML formats carry no name without a frame rate (#731) (#732)
+
+## 4.20.2
+
+_Automated release: version and notes generated from pull requests merged since 4.20.1._
+
+### Fixed
+
+- `overlay.py` no longer takes `--emoji-assets`, `--emoji-scale` or `--emoji-max` silently: it draws text with drawtext and never read them, so a value given there did nothing and nothing said so. Each now prints one warning and adds `deprecated_option` to the result's `diagnostics.warnings`. A guard test (tests/test_guards.py) reads every tool's parser and fails on an option nothing reads that `deprecated` does not list (#749).
+- A usage error's `try:` line is a command the tool accepts. `speedramp.py IN --ramp 3:6:0.5` suggested `--segment 3:6:0.5`, which speedramp refuses (`START-END:FACTOR`): an option whose help only mentions the word, one that only shares a word with the flag, and one spelt like a flag another tool takes (`export.py --alpha-codec png` became `--alpha-mode png`, `pad.py --smart` became `--start` with no value) are named in the hint and no longer printed as the answer. A common other word for a choice is used only when it is a choice (`check.py --platform strong` suggested `ig`, the platform nearest to "high").
+
+### Changed
+
+- deprecated: `overlay.py --emoji-assets`, `--emoji-scale` and `--emoji-max`, which have no effect (`caption.py` and `graphics.py` keep theirs). They are listed in `contract --json` `deprecated` and go in 4.22.0 under the beta rule; remove them from overlay command lines (#749).
+- fix: overlay.py's emoji options say they do nothing, and a try: line is a command the tool accepts (#749) (#764)
+
+## 4.20.1
+
+_Automated release: version and notes generated from pull requests merged since 4.20.0._
+
+### Fixed
+
+- A 0 that `export.py --duration`, `--pad-blur`, `caption.py --font-size` and `--emoji-scale` (also in `graphics.py`) cannot take is refused as outside the option's range, instead of being read as the whole clip, radius 1, the default size or scale 1.0 (#749).
+- fix: a zero an option cannot take is refused (#749) (#767)
+
+## 4.20.0
+
+_Automated release: version and notes generated from pull requests merged since 4.19.0._
+
+### Added
+
+- `render.py NEW.json --compare-project OLD.json` (#442, phase 4): the expected change comes from
+  the difference between the two projects, not from what the agent says it did. A changed caption
+  cue, overlay or graphic is its own span, `audio`/`loudness` the whole sound, `brand`/`template`
+  the whole picture, `export` both, and a later `in` on the first clip or an earlier `out` on the
+  last a removed span; after the render, `check.py --compare` runs against OLD's output with those
+  `--expect-changed`/`--expect-audio-changed`/`--expect-removed` values, and a FAIL fails the render.
+  The result's `compare_project` holds the derived values, the differences they came from and
+  check.py's document. A difference no span states (a clip added or removed, a transition, silence,
+  fit, frame, audiogram or snap change) is refused before the first stage
+  (`project_diff_not_derivable`).
+- feat: render.py --compare-project, the change scope read from two projects (#442) (#763)
+
+## 4.19.0
+
+_Automated release: version and notes generated from pull requests merged since 4.18.0._
+
+### Added
+
+- `FFMPEG_SKILL_ENCODE` holds a project's house encoder settings (`codec=h264,quality=18,preset=medium,hw=0`): a call that leaves out `--codec`, `--quality`, an x264 `--preset` or `--hw`/`--no-hw` takes them (`export.py`'s delivery presets keep their own codec and CRF), and with `locked` a call that gives one with another value, or `--fast` where a preset is pinned, is refused before ffmpeg runs (`kind: input`, `error.reason: encode_policy`), dry runs included. Unset, nothing changes (#576).
+- A result whose run encoded video records the settings its last video encode ran with, `encode: {codec, crf, preset, hw, policy}`, beside `encoder` (on `batch.py`'s rows too), and a `--fast` result says `preview: true` (#576).
+- feat: house encoder settings in FFMPEG_SKILL_ENCODE, encode and preview in the result (#576) (#761)
+
+## 4.18.0
+
+_Automated release: version and notes generated from pull requests merged since 4.17.0._
+
+### Added
+
+- `silence.py --audition DIR [--audition-seconds 2]` writes a small clip of each join as the cut sounds there
+  and `DIR/index.json` (`cut_index`, `source_out`, `source_in`, `output_t`, `clip`, `join_at`, the measured
+  `duration`), under `--list` too, so the joins are heard before anything is cut; the result's `audition` (#581).
+- `fit.py --fit crop` reports the window it keeps as `crop` (in source pixels and in the scaled frame) in
+  dry-run JSON, plans and results (#581).
+- feat: silence.py --audition clips of each join, and fit.py's crop window as data (#581) (#760)
+- ci: drop the runner's packages.microsoft.com apt source before installing ffmpeg (#758)
+
+## 4.17.0
+
+_Automated release: version and notes generated from pull requests merged since 4.16.1._
+
+### Added
+
+- Every input of every `ffmpeg` and `ffprobe` command a tool runs carries `-protocol_whitelist file`, a second guard behind the URL and playlist refusals: a file a demuxer finds named inside another file is opened as a local file or not at all (#572).
+- `FFMPEG_SKILL_ROOTS`: optional directories (`os.pathsep`-separated, absolute) that every input and output must resolve under, symlinks followed, else `kind: input`, `error.reason: path_outside_roots`, dry runs included; the system temp directory stays allowed. Unset, nothing changes. README's MCP example sets it (#572).
+- SECURITY.md says what the package installs, what a tool reads, writes and refuses, what uses the network (only third-party speech engines fetching their models, and `npx`/`setup`), and how to run it scoped (#572).
+
+### Changed
+
+- The ffmpeg command lines in a result's `commands` (and in a plan) now carry `-protocol_whitelist file` before each input's own options, because that is what runs (#572).
+- feat: a protocol allow-list on every input and FFMPEG_SKILL_ROOTS (#572) (#757)
+
+## 4.16.1
+
+_Automated release: version and notes generated from pull requests merged since 4.16.0._
+
+### Fixed
+
+- `color.py --keep-alpha --source-alpha-mode premultiplied` on a BT.709-tagged ProRes 4444 master reads the graded colour with BT.709, where it used BT.601 and shifted every opaque pixel (#740). Contributed by @pinewhite in #741.
+- fix(color): the wide ProRes 4444 merge reads the graded YUV with its matrix (#740) (#756)
+- ci: a fix's PR says what was swept in its Siblings section (#755)
+
+## 4.16.0
+
+_Automated release: version and notes generated from pull requests merged since 4.15.0._
+
+### Added
+
+- `fit.py --zoom in|out` makes a timed push-in or pull-out on a video clip: `--zoom-amount` (default 1.3), `--zoom-start` and `--zoom-duration` in output seconds, toward `--crop-x`/`--crop-y` (centre by default), the start zoom before the move and the end zoom held after it. Each frame is scaled and cropped back, so the zoom keeps every frame and its timestamp; the result's `zoom` reports the move and `zoom.check` compares the output's frame count, timestamps, duration and rate with the source's, or says it did not measure them (#647).
+- feat: a timed zoom on video (#647) (#753)
+
+## 4.15.0
+
+_Automated release: version and notes generated from pull requests merged since 4.14.0._
+
+### Added
+
+- An FFmpeg outside the majors the test suite runs (6.x-9.x), a git or vendor build, or one whose
+  version cannot be read now adds one `ffmpeg_version_untested` warning to every tool's result, and
+  `doctor` reports it as `ffmpeg_tested` (#556). Nothing is refused; the run goes on as before.
+- feat: say when the FFmpeg on PATH is not one the test suite runs (#556) (#752)
+
+## 4.14.0
+
+_Automated release: version and notes generated from pull requests merged since 4.13.0._
+
+### Added
+
+- `check.py --content` adds a `frame timing` row (#574): every frame's time, read from the packets,
+  against the file's median step. A gap WARNs with how many frames are missing and where; a repeated
+  time FAILs.
+- feat: check.py --content finds dropped and repeated frames (#574) (#751)
+
+## 4.13.0
+
+_Automated release: version and notes generated from pull requests merged since 4.12.0._
+
+### Added
+
+- `check.py --expect-removed START-END` (with `--expect-changed` or `--expect-audio-changed`): a cut
+  is checked against the reference with the declared spans taken out (#442, phase 3). Both
+  `change_scope` and `audio_change_scope` gain `removed`; spans that do not match the cut FAIL.
+- `check.py --expect-audio-changed` compares Matroska files too: they store no length per track,
+  and the container's now stands for it (before, the row FAILed as not compared).
+- feat: check.py --expect-removed, a cut checked against the reference minus its spans (#442) (#750)
+
+## 4.12.0
+
+_Automated release: version and notes generated from pull requests merged since 4.11.0._
+
+### Added
+
+- `cut.py --words FILE --word-segments 0-4,7-12`: cut on the words of a transcript, by index, joined with `--declick-ms`; `--margin`, `--margin-lead` and `--margin-tail` (no default), the cut on the source's frame grid, and `--onset-search SECONDS`, which moves a start to where the sound measurably rises (`measured: null` and the transcript time when it does not). The result's `word_segments` lists each range's words, transcript times, onset and the times cut (#449). `silence.py` already took `--margin-lead`, `--margin-tail` and the sentence flags.
+- feat: word-timed cuts in cut.py (#449) (#748)
+
+## 4.11.0
+
+_Automated release: version and notes generated from pull requests merged since 4.10.0._
+
+### Added
+
+- `check.py --expect-audio-changed SPAN|none` (with `--compare`): the sound's side of `--expect-changed` (#442, phase 2).
+  An `audio_change_scope` row and document say which 0.1 s windows of the two decoded tracks differ, graded against the
+  declared spans; an untouched AAC re-encode of the same sound at 64 kbps or more is not a change.
+- feat: check.py --expect-audio-changed, the sound's side of --expect-changed (#442) (#747)
+
+## 4.10.0
+
+_Automated release: version and notes generated from pull requests merged since 4.9.0._
+
+### Added
+
+- **A stream copy is verified against the span its keyframes allow, and says where it landed** (#620, the owner's decision of 2026-11-26 as a freeze exception).
+  `cut.py` reports `snapped_segments` (`[[in, out], ...]`, read against `requested_start`/`requested_end`/`requested_segments`),
+  holds the written length to the sum of those spans (the step `copy_span`: one frame plus the source's reorder depth per part,
+  instead of `--tolerance`; a miss is `verified: false`), and adds the warning `copy_drift_large` when a copy's in or out
+  sits more than 0.25 s from the request, naming `--accurate`. `docs/contract.md` states what a post-export mismatch does, tool by tool.
+- feat: a copy cut is verified against its keyframe-snapped span (#620) (#746)
+
+## 4.9.0
+
+_Automated release: version and notes generated from pull requests merged since 4.8.4._
+
+### Added
+
+- **`caption.py`, `overlay.py` and `graphics.py` report where what they drew landed: `placement`** (#547).
+  `{measured, x, y, width, height, frame_width, frame_height, touches_edge, samples}`, measured by rendering the run's own
+  filter graph over a black and a white frame of the written size; a caption is the union of its cues (sampled at each
+  cue's middle), a graphics template the union of four instants of its span. `touches_edge` names the frame edges the
+  box reaches, so a caption that runs off the frame says so. A measured box removes `rendered_placement` from
+  `unverified` (`legibility` stays); `render.py` keeps it.
+- feat: caption, overlay and graphics report the measured box of what they drew (#547) (#745)
+
+## 4.8.4
+
+_Automated release: version and notes generated from pull requests merged since 4.8.3._
+
+### Fixed
+
+- An `.mxf` output of a re-encode (`cut.py --accurate`/`--smart`, fit, color, audio, export and the rest) is refused
+  before ffmpeg runs, as `.webm` is, with `kind: input`, `reason: output_container_codecs` and a hint to `.mov` or `.mkv`. It
+  failed after the encode started with "Codec 'aac' is not supported by the bitstream filter 'pcm_rechunk'" (#736).
+
+### Changed
+
+- A change to the changelog is a file under `changelog.d/` instead of lines under `## Unreleased`, so two open PRs no longer conflict in `CHANGELOG.md`; the release folds the fragments into the new version's section (#678).
+- fix: an .mxf output of a re-encode is refused before ffmpeg runs (#736) (#744)
+- chore: changelog fragments instead of editing ## Unreleased (#678), and the README says the crop window is fixed (#570) (#742)
+
+## 4.8.3
+
+_Automated release: version and notes generated from pull requests merged since 4.8.2._
+
+### Fixed
+
+- A stream-copy `cut` of an MXF keeps its start timecode: the copy's keyframe was read 3/23 s early (0.96 s for
+  `--start 1.5`, where FFmpeg lands on 1.44 s), so the label was withheld and `source_carry` listed it as dropped (#696).
+- fix: a stream-copy cut of an MXF keeps its start timecode (#696) (#739)
+
+## 4.8.2
+
+_Automated release: version and notes generated from pull requests merged since 4.8.1._
+
+### Fixed
+
+- A 10-bit (or deeper) source written as 8-bit now says so in the result's `notes`, for every tool,
+  measured on the written file (#696). A stream copy that keeps the depth, and an 8-bit source, say nothing.
+- fix: a deeper picture written as 8-bit says so in the result (#696) (#737)
+
+## 4.8.1
+
+_Automated release: version and notes generated from pull requests merged since 4.8.0._
+
+- fix(fit): advise on flagged interlaced input (#730)
+- chore: one file per defect-ledger entry, so two open fixes never conflict (#678) (#735)
+
+## 4.8.0
+
+_Automated release: version and notes generated from pull requests merged since 4.7.1._
+
+### Fixed
+
+- Captions and titles keep text-default pictographs such as 🌡 and 🍽 in the drawn text.
+  Adding the emoji presentation selector (U+FE0F) still sends them through emoji handling (#696).
+
+- Keep the colours of BT.709 and untagged SDR clips when mixing them in either order with
+  grid, join, broll or multicam (#696).
+
+### Added
+
+- **`color.py --source-alpha-mode straight|premultiplied`, for a premultiplied source graded with `--keep-alpha`** (#453).
+  `premultiplied` divides the colour by the alpha in RGB before the grade and multiplies it again after, so an
+  offset or a non-linear grade no longer lifts or darkens partly transparent edges; the alpha is untouched.
+  `straight` (default) is today's command. The result and its `alpha` step name the mode (`source_alpha_mode`);
+  without `--keep-alpha` the flag is refused (`source_alpha_mode_needs_keep_alpha`). The premultiplied write
+  (`--alpha-mode premultiplied`, every tool that has it) now multiplies in 16-bit RGB instead of 8-bit.
+- ci: the release reads main's own commits (--first-parent), not a merged branch's (#734)
+- fix: preserve colors when mixing tagged BT.709 and untagged clips (#709)
+- feat: add agents plugin marketplace and Codex plugin (#673)
+- fix: evals/run.py fills a slot with a whole name, not a word that contains it ("execute" ran cut) (#718)
+- feat: measure, apply and verify reference pacing (#733)
+- Test decoding of MP4 sweep outputs (#720)
+- docs: document plugin and extension lifecycle (#726)
+- test: pin selected-channel stereo PCM level and document the upmix (#727)
+- test: check Japanese broadcast audio levels after delivery (#728)
+- fix: preserve text-default pictographs in captions and titles (#725)
+- Merge pull request #715 from kajisho5/claude/ffmpeg-skill-repo-setup-cn8xm4
+
+## 4.7.1
+
+_Automated release: version and notes generated from pull requests merged since 4.7.0._
+
+- fix: isolate per-test output directories under tests/out (#685) (#707)
+
+## 4.7.0
+
+_Automated release: version and notes generated from pull requests merged since 4.6.5._
+
+### Added
+
+- **`audio.py --track FILE`: several audio tracks in one file, each with a name and a language (#420).**
+  The input's own sound (`--audio-stream`) and the first audio stream of each `--track` become one audio
+  stream apiece after the picture (stream-copied; an audio input writes none), in `.mov`, `.mkv` or `.mp4`.
+  Each is written as it is: its own channel layout, rate and length (nothing mixed, resampled, padded or
+  trimmed), as 24-bit PCM in `.mov` and `.mkv` and AAC in `.mp4`. `--track-name NAME` (also `--track-title`)
+  and `--track-lang CODE` (also `--track-language`) are repeated in track order, the input's sound first;
+  a language is an ISO 639-2 code of three lowercase letters. The result's `tracks` lists
+  `{index, file, title, language, channels, duration}` read back from the file, a `track_tags` step
+  checks the names and languages against it (`.mov` keeps only the languages QuickTime has a code for,
+  and says so by failing the step), and a track longer than the picture is kept whole with a
+  `track_longer_than_picture` warning. Refused, with `error.reason`: an output that is not
+  `.mov`, `.mkv` or `.mp4` (`track_container`; a WAV holds one stream, and FFmpeg's MXF muxer stores no
+  names or languages and cuts every track to the shortest), a flag that changes the sound
+  (`track_rebuilds_sound`), more titles or languages than tracks (`track_labels`) and a language that is
+  not three letters (`track_language`). A BWF or multitrack WAV with a start timecode is not written.
+- feat: audio.py --track adds named, language-tagged audio tracks (#420) (#714)
+
+## 4.6.5
+
+_Automated release: version and notes generated from pull requests merged since 4.6.4._
+
+### Fixed
+
+- **The mixing tools get #711's relabel too.** `grid.py`, `join.py`, `multicam.py`, `broll.py` and
+  `overlay.py` build each source's BT.709 conversion through their own helper, which 4.6.4's fix did not
+  reach. On FFmpeg 9 an HDR source in them could still be written with a bt709 stream under bt2020/PQ
+  container tags. One helper is now the BT.709 line's filter for every tool.
+
+### Added
+
+- **A guard for the colour class** (`test_guards.ColorGuard`, three ledger entries). Every tool that writes
+  video runs on an HDR RGB source, and any output whose tags mix SDR and HDR fails it.
+- fix: the mixing tools' BT.709 chains get the FFmpeg 9 relabel, and the colour class has a guard (#711) (#713)
+
+## 4.6.4
+
+_Automated release: version and notes generated from pull requests merged since 4.6.3._
+
+### Fixed
+
+- **On FFmpeg 9 a BT.709 preset over an HDR source wrote conflicting tags (#711).** The encoder's VUI
+  said bt709 and the mp4/mov `colr` box said bt2020/smpte2084, because FFmpeg 9 takes the container's
+  colour from the frames. The line now relabels the frames' primaries and transfer (`setparams`, no
+  pixel changes), so both say bt709. FFmpeg 6.1 to 8 wrote bt709 already and are unchanged.
+- fix: a BT.709 line's container tags agree with its stream on FFmpeg 9 (#711) (#712)
+
+## 4.6.3
+
+_Automated release: version and notes generated from pull requests merged since 4.6.2._
+
+### Fixed
+
+- **An HDR or BT.2020 RGB source is converted with the matrix its line is tagged with, and a 10-bit master keeps
+  its HDR tags (#559).** `export.py --preset youtube` (and the other 8-bit presets, and `grid.py`) tag BT.709 and
+  made such a source's YUV with FFmpeg's BT.601 default: the red C03028 read CE3E26 by its bt709 tag; it is now
+  converted with the BT.709 matrix and reads C02E27 (the primaries and transfer are still not converted, and the
+  `colour_not_converted` warning still says so). `--preset prores`, `dnxhr-*`, `prores4444`, `prores4444xq`,
+  `vp9-alpha` and `graphics.py` / `overlay.py` `--keep-alpha` wrote no colour tag for it (ffprobe:
+  unknown/unknown/unknown; the 8-bit DNxHR lines said bt709 over BT.601 pixels): they now carry the source's
+  primaries and transfer and bt2020nc, the matrix the picture was converted with, as a YUV source does.
+- fix: an HDR RGB source is converted with the matrix its line is tagged with, and a 10-bit line keeps its HDR tags (#559) (#708)
+
+## 4.6.2
+
+_Automated release: version and notes generated from pull requests merged since 4.6.1._
+### Changed
+
+- **Tools start faster (#679).** The FCPXML writer imports `xml.sax.saxutils`, which pulls in
+  `urllib.request`, `http.client` and `ssl`, only when it writes, instead of every tool importing it at
+  start-up. No tool's output changes. `cut.py --help`, median of 31 interleaved runs: 119 ms -> 83 ms.
+  Importing the transcription and text-layout modules on first use saved 3 to 4 ms more and made
+  `mock.patch` of a re-exported name leave the patch in place on exit, so it was left out. No probe
+  cache: a run probes each input once.
+- fix: audio.py --duck lifted at a random point and differed per run (#671) (#705)
+- test: a killed command reports what its processes were doing (#533) (#704)
+
+## 4.6.1
+
+_Automated release: version and notes generated from pull requests merged since 4.6.0._
+
+### Changed
+
+- **Tools start faster (#679).** The FCPXML writer imports `xml.sax.saxutils`, which pulls in
+  `urllib.request`, `http.client` and `ssl`, only when it writes, instead of every tool importing it at
+  start-up. No tool's output changes. `cut.py --help`, median of 31 interleaved runs: 119 ms -> 83 ms.
+  Importing the transcription and text-layout modules on first use saved 3 to 4 ms more and made
+  `mock.patch` of a re-exported name leave the patch in place on exit, so it was left out. No probe
+  cache: a run probes each input once.
+- refactor: only the FCPXML writer imports the xml chain (#679) (#703)
+
+## 4.6.0
+
+_Automated release: version and notes generated from pull requests merged since 4.5.3._
+
+### Added
+
+- **`join.py --audio-lead S` (J-cut) and `--audio-lag S` (L-cut) (#675).** With `--transition none`,
+  the next clip's sound starts S seconds before its picture (lead), or the previous clip's sound runs
+  S seconds past the picture change (lag), at every boundary. Sync is kept, so each boundary costs S
+  seconds of a clip: two clips of 8 s and 6 s with S = 0.5 join to 13.5 s. S is whole frames of the
+  output rate; the result carries `audio_lead_seconds` / `audio_lag_seconds` and `expected_duration`
+  is the shortened length. Refused, with `error.reason`: with a transition, with `--copy`, both
+  flags together, and S under a frame or not shorter than a clip. SKILL.md routes "J-cut", "L-cut",
+  "cutaway", "cut-in", "reaction cut", "insert" and "smash cut" to their tools;
+  `references/requests.md` has the full table of editors' names.
+- feat: J-cut and L-cut in join.py (#675) (#701)
+
+## 4.5.3
+
+_Automated release: version and notes generated from pull requests merged since 4.5.2._
+
+### Fixed
+
+- **`cut.py --segments`, `cut.py --remove` and `silence.py` move the chapters with the ranges they
+  keep (#696).** A join of several ranges kept the source's chapters at the source's times, past
+  the output's end. Found by the new time guard, not by a report.
+- **Any tool that changes the length and leaves chapters behind now says so (#696).** The common
+  result writer warns `chapters_not_retimed` when an output of another length carries chapters and
+  its tool declared no time map.
+
+### Added
+
+- **Every class of defect fixed three times has a guard that runs every tool (#698).**
+  `tests/test_guards.py` runs all the tools (the multi-input ones included) on a 16:9, 5.1,
+  chaptered, subtitled clip with stdin left open, and fails on: chapters left at the source's
+  times (time), a lost channel or a picture mostly bars or cropped away with nothing said
+  (claim), a dry run that reports a measurement, or a record that judges a file it does not name
+  (not_measured), the sound before the picture or a result whose first line is not `wrote`
+  (surface), a tool that waits on an open stdin (automation). Each was checked by putting the old
+  defect back. `docs/defect-guards.json` lists them, and `revert_proof.py` refuses a fix of a
+  class with three ledger entries and no guard, so the next class that keeps coming back gets
+  one before its fourth fix.
+- fix: every class of defect fixed three times has a guard that runs every tool (#700)
+
+## 4.5.2
+
+_Automated release: version and notes generated from pull requests merged since 4.5.1._
+
+### Fixed
+
+- **A crop that keeps less than half of the picture is said (#688).** `fit.py`, `export.py` and
+  `join.py` with `--fit crop` into a frame of the other shape (a 16:9 clip into 9:16 keeps 32%)
+  now warn `picture_mostly_cropped` with the fraction kept, as a pad that leaves the picture small
+  has since 4.3.4. The file is unchanged.
+- **Chapters follow a change of time (#696).** `pad.py --start`, `reverse.py`, `speedramp.py`,
+  `freeze.py` and `fit.py --method speed|trim` left a source's chapters at the source's times;
+  they are now moved, mirrored or scaled with the picture, clipped to the output, and a chapter
+  left with no length is dropped. MP4 and MOV still start their first chapter at 0 (the
+  container's chapter track has no gap); Matroska keeps the exact times.
+- fix: a crop that keeps less than half of the picture is said, and chapters follow a change of time (#697)
+
+## 4.5.1
+
+_Automated release: version and notes generated from pull requests merged since 4.5.0._
+
+### Fixed
+
+- **A forced frame rate relabels the start timecode in every tool that takes `--fps` (#470).**
+  `proxy.py`, `denoise.py`, `crop.py`, `redact.py`, `straighten.py` and `sphere.py --fps 50` on a
+  25 fps source starting 01:00:00:12 kept 01:00:00:12; it is 01:00:00:24 at 50 now, as `fit.py`
+  already wrote.
+- **`audio.py` keeps the picture as the first stream (#470).** With the picture kept (`--voice`,
+  `--music`, `--replace`, ...) the sound was stream 0.
+- **`broll.py --audio b|mix` keeps a 5.1 A-roll in 5.1 (#470).** It was folded to stereo with
+  `verified: true`. Mono and stereo A-rolls are mixed in stereo as before.
+- fix: a forced frame rate relabels the timecode, audio.py keeps the picture first, broll keeps 5.1 (#695)
+
+## 4.5.0
+
+_Automated release: version and notes generated from pull requests merged since 4.4.2._
+
+### Added
+
+- **`wrote`: the first line of a result says what was written and where it misses.** Every tool
+  that writes a media file now puts one line first in its `--json` document:
+  `"wrote": "7.620 s (ASKED 7.500 s: 0.120 s longer), 1920x1080, 24.0 fps, picture and sound"`.
+  A stream-copied cut that lands on a keyframe said `verified: true` with the miss in
+  `duration_error_ms` further down, and a caller that read the top reported the cut as exact.
+- feat: the first line of a result says what was written and where it misses (#693)
+
+## 4.4.2
+
+_Automated release: version and notes generated from pull requests merged since 4.4.1._
+
+### Fixed
+
+- **`font_used.substituted` is `null` where no face was established (#663).** `caption.py
+  --fonts-dir` with no face of the asked name, `--ass`, and a family looked up by name reported
+  `file: null` beside `substituted: false`, which reads as "not substituted". It is `null` there
+  now: `false` means the file is the asked family, `true` that it is another.
+- fix: font_used.substituted is null where no face was established (#674)
+
+## 4.4.1
+
+_Automated release: version and notes generated from pull requests merged since 4.4.0._
+
+### Fixed
+
+- **A position given in milliseconds is its frame in `freeze.py`, `broll.py` and `speedramp.py` too
+  (#653).** At 30000/1001, `freeze.py --at 1.902` held the frame after the one at 1.9019 s,
+  `broll.py --at 1.902` began the cutaway a frame late, and a `speedramp.py` segment ending at
+  1.902 changed speed a frame late. The three now read the time as `cut.py` does since 4.3.6: the
+  nearest frame when it is within half a millisecond.
+
+### Changed
+
+- **SKILL.md: one ordinary edit is one call.** The workflow's eight steps (probe, dry-run, run,
+  check, verify, look) read as the path for every request, and a model took a plain cut or resize
+  through all of them. A paragraph now says which requests need one call with `--json` and which
+  need the steps (a delivery, a long or overwriting job, an edit that changes what the picture
+  shows). Nine routing rows are merged into their neighbours to stay inside the 220-line budget;
+  no request loses its row.
+- fix: a position given in milliseconds is its frame in freeze, broll and speedramp too (#672)
+- docs(skill): one ordinary edit is one call (#670)
+
+## 4.4.0
+
+_Automated release: version and notes generated from pull requests merged since 4.3.6._
+
+### Added
+
+- **`audio.py --mute`: the sound is removed in one call.** The picture and subtitles are copied;
+  nothing is re-encoded.
+- **`fit.py --fade-in S --fade-out S`: a fade from and to black, picture and sound together.** The
+  fade-out ends at the output's length, with `--duration` too. `audio.py --fade-in/--fade-out`
+  stays the sound-only fade.
+- **`export.py --duration S`: a delivery of the first S seconds**, for "a Reel of the first 15
+  seconds" (`--preset reels --fit crop --duration 15`). `--max-mb` sizes for the shorter length.
+
+### Changed
+
+- **A 9:16 frame smaller than a delivery frame is said.** `fit.py --aspect 9:16` on a 1280x720
+  clip keeps the source's size and writes 406x720, as before; the result now says so and names
+  `--width 1080` for the usual 1080x1920. SKILL.md's "make it vertical" row asks for it.
+- **An enlargement is Lanczos.** When `fit.py` or an `export.py` preset writes a frame larger than
+  the picture, the scale uses `-sws_flags lanczos`; a frame of the source's size or smaller is the
+  command it was.
+- feat: a small 9:16 frame is said, an enlargement is Lanczos, and mute, fade and a delivery length are one call (#669)
+
+## 4.3.6
+
+_Automated release: version and notes generated from pull requests merged since 4.3.5._
+
+### Fixed
+
+- **MCP on Windows: a `tools/call` is answered while the client keeps its pipe open (#664).** From
+  3.10.0 the response was written only when the client closed stdin: the tool ran and wrote its
+  file, but its process had inherited the server's stdin (the client's JSON-RPC pipe) and did not
+  finish exiting while that stayed open. A client that waits for the answer waited for ever. Every
+  child this skill starts now gets its own stdin. Reported, traced and fixed in one word by
+  @haikal2715.
+- **A time given in milliseconds is cut on its frame (#653).** At 30000/1001, `cut.py --start 1.902`
+  kept one frame fewer than `--start 1.9019` and `--end 1.902` one more: a boundary rounded to the
+  millisecond fell just after its frame. `cut.py` now cuts a start or end on the nearest frame when
+  that frame is within half a millisecond; `requested_start` and `requested_end` stay what was
+  asked. By @zfareed.
+- **Twenty options have their help text (#558).** `--help` showed twenty options of `graphics.py`,
+  `join.py`, `look.py`, `multicam.py`, `overlay.py`, `silence.py` and others with nothing after the
+  name; each now says what it takes, and a test refuses an option without help. By @zfareed.
+- fix: MCP on Windows answers a tool call, a millisecond time is cut on its frame, twenty options have help (#668)
+
+## 4.3.5
+
+_Automated release: version and notes generated from pull requests merged since 4.3.4._
+
+### Fixed
+
+- **`look.py --at` no longer enlarges the frame.** Every frame was written at `--width` (default
+  1280): a 720x1280 clip's frame came out 1280x2276, interpolated and over 2 MB. A frame taken to
+  inspect is now at most `--width` wide and never wider than the source; contact sheets and
+  `--compare` images keep the width asked. Found by a reader's test of 4.2.2.
+- fix: look.py --at no longer enlarges the frame (#667)
+
+## 4.3.4
+
+_Automated release: version and notes generated from pull requests merged since 4.3.3._
+
+### Fixed
+
+- **A picture that ends up mostly bars is said (#665).** A 720x1280 clip through
+  `export.py --preset youtube` was written as 1920x1080 with the picture a third of the frame,
+  `verified: true`, and no word about it; the same for a landscape clip into `reels` and for
+  `fit.py --aspect 9:16` with its default `pad`. `diagnostics.warnings` now carries
+  `picture_small_in_frame` (the fraction, the source size, the frame) when a solid-colour pad leaves
+  the picture less than half of the frame, and the message names `--fit crop` and the presets of
+  the other shape. The file written is unchanged. Found by a reader's test of 4.2.2.
+- fix: a picture that ends up mostly bars is said (#666)
+
+## 4.3.3
+
+_Automated release: version and notes generated from pull requests merged since 4.3.2._
+
+- fix: leave unestablished fonts-dir selections unresolved (#662)
+
+## 4.3.2
+
+_Automated release: version and notes generated from pull requests merged since 4.3.1._
+
+- fix: an incomplete indexed input fails before its partial output is accepted (#661)
+
+## 4.3.1
+
+_Automated release: version and notes generated from pull requests merged since 4.3.0._
+
+### Fixed
+
+- **FFmpeg 9.1: a tool that writes AAC no longer runs until its time limit (#659).** 9.1 made a new
+  coder the AAC encoder's default, and on some sound it never returns: `sync.py --replace-audio`
+  with a second file starting 0.1 s or 2.5 s late (mono, 192k) left a 48-byte file on Windows with
+  FFmpeg 9.1.0. From 9.1 on, every AAC track is written with the coder that was the default until
+  then (`-aac_coder twoloop`, visible in the plan); on older builds the commands are unchanged. A
+  command that names a coder keeps it.
+- fix: from FFmpeg 9.1 on, AAC is written with the coder that was the default until then (#660)
+
+## 4.3.0
+
+_Automated release: version and notes generated from pull requests merged since 4.2.2._
+
+- **A wrong call is answered with the corrected command.** Where every mistake on the line has one answer, the usage error ends with `try:` and the whole command, ready to copy: `denoise.py --strength strong` gets `--strength high`, `silence.py --threshold -30dB --min-silence 0.8s` gets `--threshold=-30 --min-silence 0.8`, `cut.py --strat 1` gets `--start 1`. Nothing is suggested when a mistake has no single answer.
+- **Three things most models asked for.** `proxy.py --height 360` (the width follows), `redact.py --rect 100:40:180:60` (the rectangle in one value) and `metadata.py --chapter 0:00=Intro --chapter 1:30=Main` (chapters without a file). Each came from most of nine models given the same tasks blind.
+- `tests/first_try.py` gives a blind call a two-minute clip and real files for the names it invents (`b.mp4`, `music.mp3`, `a.srt`, `logo.png`), so a refusal is about the call. The strongest model's calls that run on the first try read 48 of 126 with it (39 before).
+- feat: the corrected command after a wrong call, and three options most models asked for (#656)
+
+## 4.2.2
+
+_Automated release: version and notes generated from pull requests merged since 4.2.1._
+
+- **An output that ffmpeg would split into files of its own naming is refused.** `-o out.m3u8` wrote `out0.ts`, `-o out.mpd` wrote `init-stream0.m4s` and `-o frame%03d.png` wrote `frame001.png` onward; files of those names that already existed were replaced without `--overwrite`, and the tool failed only afterwards (#562). Every tool now refuses such a name before anything runs, dry runs included, as `output_extension_unsupported`. A literal percent in a name (`100%.mp4`) and `look.py`'s single image are written as before. Thanks to @zfareed, whose #568 worked out which names ffmpeg expands.
+- Seven range checks that the shared step of 4.1.3 had made unreachable are removed (`straighten --degrees`, `cropdetect --limit`, `overlay --opacity` and `--chromakey-blend`, `stabilize --zoom`, `audio --stereo-widen` and `--denoise-strength`); the answer for a value outside the range is the shared one.
+- fix: an output ffmpeg would split into files it names is refused, and seven unreachable range checks go (#655)
+- Build(deps): Bump release-drafter/release-drafter/autolabeler (#649)
+- Build(deps): Bump release-drafter/release-drafter from 7.10.0 to 7.11.0 (#650)
+
+## 4.2.1
+
+_Automated release: version and notes generated from pull requests merged since 4.2.0._
+
+- **A half frame rounds up in the timeline.** 0.5 s at 25 fps is frame 13 in a timeline, in its EDL and in the output's start timecode, as `decision.py` and FFmpeg count it; Python's `round()` had made it 12 (#638, contributed by @dchaudhari7177 in #644).
+- **`render.py --cache DIR --dry-run` leaves the disk alone.** It created the directory and wrote and removed a file named `.writable` there, which deleted a caller's file of that name (contributed by @xunguangzlj-cloud in #561).
+- **`join.py --copy` reads the whole stream when the tail was not read.** Some ffprobe builds answer the head interval and stop; the measured span then ended early (#566, contributed by @Ethereal49 in #567).
+- fix: three fixes from outside contributors (half-frame rounding, dry-run cache, join span), with their ledger lines (#654)
+
+## 4.2.0
+
+_Automated release: version and notes generated from pull requests merged since 4.1.3._
+
+- **Ten options take the name people reach for.** An angle is `--angle`, a length of time `--duration`, a text size `--font-size`, a strength `--strength`, the fill of a frame `--pad-color`: decided in 4.1.1, and until now a tool that held an older name answered the decided one with a hint. Now it runs: `straighten.py --angle 2` (and `--pad-color`), `freeze.py --duration 2`, `cropdetect.py --duration 5`, `verify.py --duration 6`, `caption.py --font-size 40`, `metadata.py --min-silence 1`, `stabilize.py --strength 6`, `grid.py --audio 0` (and `--pad-color`). The older spellings (`--degrees`, `--hold`, `--seconds`, `--size`, `--silence-min`, `--shakiness`, `--fill-color`, `--audio-from`, `--background`) keep working, and MCP argument names are unchanged. Eight recorded first-try stumbles are now calls that run.
+- **Eight more spellings, chosen by measuring.** The same 126 tasks were given blind to nine models, from an 8B open model up; where most of them used the same word for an option a tool already has, that word now runs: `silence.py --padding` and `--min-duration`, `loudness.py --target` and `--true-peak`, `loop.py --count`, `sphere.py --fov`, `broll.py --broll` and `--start`. Calls that ran on the first try went from 33 to 39 of 126 for the strongest model, 22 to 29 for a 26B model and 2 to 6 for an 8B one. A refused number is now named by the spelling that was typed.
+- feat: options take the name people reach for, as a second spelling (#652)
+- docs: a new basketball take in the showcase and the gallery, and README buttons and badges (#651)
+
 ## 4.1.3
 
 _Automated release: version and notes generated from pull requests merged since 4.1.2._

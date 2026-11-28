@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -20,8 +21,163 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixtures import (MULTI_PROBED, MediaFixtures, OUT, ROOT, SCRIPTS, frame_rgb, make_multistream,  # noqa: E402
                        sar_clip, script, sh, written_track)
-from _common import probe  # noqa: E402
+from _common import probe, runner  # noqa: E402
 from _common.color import is_rgb  # noqa: E402
+
+
+class TruncatedInputTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            raise unittest.SkipTest("ffmpeg not on PATH")
+        cls.dir = OUT / "truncated_input"
+        cls.dir.mkdir(parents=True, exist_ok=True)
+        cues = cls.dir / "cues.srt"
+        cues.write_text("1\n00:00:00,000 --> 00:00:03,500\nKept subtitle\n", encoding="utf-8")
+        cls.sources = []
+        for ext in ("mkv", "mp4"):
+            plain, short = cls.dir / f"plain.{ext}", cls.dir / f"truncated.{ext}"
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=4",
+               "-f", "lavfi", "-i", "sine=r=48000:d=4", "-i", cues,
+               "-map", "0:v", "-map", "1:a", "-map", "2:s", "-c:v", "libx264", "-preset", "ultrafast",
+               "-c:a", "aac", "-c:s", "srt" if ext == "mkv" else "mov_text",
+               *([] if ext == "mkv" else ["-movflags", "+faststart"]), plain)
+            data = plain.read_bytes()
+            short.write_bytes(data[:len(data) // 3])
+            cls.sources.append((plain, short))
+
+    def test_truncated_inputs_fail_before_stream_retry_or_promotion(self):
+        for plain, short in self.sources:
+            self.assertGreater(probe(str(short))["duration"], 3.9)
+            raw = sh("ffmpeg", "-v", "error", "-i", short, "-f", "null", "-")
+            marker = "File ended prematurely" if short.suffix == ".mkv" else "partial file"
+            self.assertIn(marker, raw.stderr, "fixture reaches the demuxer's zero-exit truncation path")
+            for tool, flags in (("crop.py", ["--x", "0", "--y", "0", "--width", "80", "--height", "60"]),
+                                ("denoise.py", [])):
+                for progress in ([], ["--progress"]):
+                    with self.subTest(source=short, tool=tool, progress=progress):
+                        out = self.dir / f"{tool}-{short.suffix[1:]}-{bool(progress)}.mp4"
+                        out.unlink(missing_ok=True)
+                        doc = json.loads(script(tool, short, *flags, *progress, "-o", out, "--json",
+                                                expect_fail=True).stdout)
+                        self.assertEqual((doc["status"], doc["error"]["kind"], doc["error"]["reason"]),
+                                         ("failed", "ffmpeg", "input_incomplete"))
+                        self.assertEqual(doc["ffmpeg_returncode"], 0)
+                        self.assertIn(str(short), doc["error"]["message"])
+                        self.assertIn(marker, doc["error"]["message"])
+                        self.assertIn("export --preset copy --repair", doc["error"]["hint"])
+                        self.assertIn("missing index cannot be rebuilt", doc["error"]["hint"])
+                        self.assertFalse(out.exists(), "partial output removed")
+                        self.assertEqual(len(doc["commands"]), 1, "no subtitle/data fallback encode")
+                        original = b"existing deliverable"
+                        out.write_bytes(original)
+                        script(tool, short, *flags, *progress, "--overwrite", "-o", out, "--json", expect_fail=True)
+                        self.assertEqual(out.read_bytes(), original)
+
+    def test_clean_short_trim_vfr_and_dry_run_controls(self):
+        for plain, short in self.sources:
+            out = self.dir / f"clean-{plain.suffix[1:]}.mp4"
+            doc = json.loads(script("denoise.py", plain, "--overwrite", "-o", out, "--json").stdout)
+            self.assertTrue(doc["verified"])
+            self.assertGreater(probe(str(out))["duration"], 3.9)
+            doc = json.loads(script("cut.py", plain, "--accurate", "--start", "0", "--end", "0.3",
+                                    "--overwrite", "-o", out, "--json").stdout)
+            self.assertEqual(doc["status"], "completed")
+            doc = json.loads(script("denoise.py", short, "--dry-run", "--overwrite", "-o", out, "--json").stdout)
+            self.assertTrue(doc["dry_run"])
+            self.assertFalse(doc["verified"])
+        vfr = self.dir / "vfr.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-i", self.sources[1][0], "-map", "0:v", "-an",
+           "-vf", "select='not(mod(n,3))+not(mod(n,7))'", "-fps_mode", "vfr", "-c:v", "libx264", vfr)
+        frames = json.loads(sh("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_frames",
+                               "-show_entries", "frame=best_effort_timestamp_time", "-of", "json", vfr).stdout)["frames"]
+        times = [float(f["best_effort_timestamp_time"]) for f in frames]
+        self.assertGreater(len({round(b - a, 3) for a, b in zip(times, times[1:])}), 1)
+        doc = json.loads(script("denoise.py", vfr, "--overwrite", "-o", self.dir / "vfr-out.mp4", "--json").stdout)
+        self.assertTrue(doc["verified"])
+
+    def test_failure_classification_ignores_input_and_output_names(self):
+        out = self.dir / "Unknown encoder 'fake'.mp4"
+        for name in ("No space left on device.mkv", "File ended prematurely"):
+            short = self.dir / name
+            shutil.copyfile(self.sources[0][1], short)
+            doc = json.loads(script("crop.py", short, "--x", "0", "--y", "0", "--width", "80", "--height", "60",
+                                    "--overwrite", "-o", out, "--json", expect_fail=True).stdout)
+            self.assertEqual(doc["error"]["reason"], "input_incomplete")
+            self.assertIn(str(short), doc["error"]["message"])
+            self.assertIn("export --preset copy --repair", doc["error"]["hint"])
+        broken = self.dir / "No space left on device.mp4"
+        broken.write_bytes(b"not a movie")
+        cmd = ["ffmpeg", "-v", "error", "-i", str(broken), "-f", "null", "-"]
+        proc = sh(*cmd, expect_fail=True)
+        self.assertIn("moov atom not found", proc.stderr)
+        ctx = runner.Context()
+        ctx.json = True
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            runner._fail(cmd, proc.returncode, proc.stderr, ctx=ctx)
+        doc = json.loads(output.getvalue())
+        self.assertEqual(doc["error"]["reason"], "input_incomplete")
+        self.assertIn(str(broken), doc["error"]["message"])
+
+    def test_filename_masking_preserves_genuine_diagnostics(self):
+        for name in ("No space left on device", str(self.dir / "No space left on device")):
+            for cmd in (["ffmpeg", "-i", name, "out.mkv"], ["ffmpeg", "-i", "in.mkv", name]):
+                stderr = f"Error opening output file {cmd[-1]}.\nError opening output files: No space left on device\n"
+                ctx = runner.Context()
+                ctx.json = True
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    runner._fail(cmd, 1, stderr, ctx=ctx)
+                doc = json.loads(output.getvalue())
+                self.assertEqual(doc["error"]["reason"], "disk_full")
+                self.assertIn("No space left on device", doc["error"]["message"])
+                self.assertIn("space", doc["error"]["hint"])
+
+    def test_incomplete_failure_keeps_explicit_context(self):
+        ctx = runner.Context()
+        ctx.json = ctx.hw = True
+        ctx.hw_source = "flag"
+        ctx.hw_notes.append("explicit request context")
+        out = self.dir / "ctx-failure.mp4"
+        out.unlink(missing_ok=True)
+        output = io.StringIO()
+        cmd = ["ffmpeg", "-v", "error", "-i", str(self.sources[0][1]), "-c:v", "libx264", str(out)]
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            runner.run(cmd, ctx=ctx, quiet=True)
+        doc = json.loads(output.getvalue())
+        self.assertEqual(doc["error"]["reason"], "input_incomplete")
+        self.assertEqual(doc["encoder"], "libx264")
+        self.assertTrue(doc["hw"]["requested"])
+        self.assertIn("explicit request context", doc["hw"]["notes"])
+        self.assertEqual(doc["commands"], ctx.commands)
+        self.assertFalse(out.exists())
+
+    def test_explicit_repair_and_optional_analysis_still_measure_damage(self):
+        for plain, short in self.sources:
+            out = self.dir / f"repair-{short.suffix[1:]}.mkv"
+            doc = json.loads(script("export.py", short, "--preset", "copy", "--repair", "--overwrite",
+                                    "-o", out, "--json").stdout)
+            self.assertEqual(doc["status"], "completed")
+            self.assertGreater(doc["repair"]["before"]["decode_errors"], 0)
+            self.assertTrue(out.exists())
+            edited = self.dir / f"repaired-crop-{short.suffix[1:]}.mp4"
+            proc = script("crop.py", out, "--x", "0", "--y", "0", "--width", "80", "--height", "60",
+                          "--overwrite", "-o", edited, "--json")
+            cropped = json.loads(proc.stdout)
+            self.assertEqual(cropped["status"], "completed")
+            self.assertTrue(cropped["verified"])
+            self.assertNotRegex(proc.stderr, r"File ended prematurely|partial file")
+            self.assertAlmostEqual(probe(str(edited))["duration"], 1.3, delta=0.3)
+
+    def test_marker_scope(self):
+        from _common.runner import INCOMPLETE_INPUT, classify_ffmpeg_failure
+        for line in ("File ended prematurely", "File ended prematurely at pos. 42 (0x2a)",
+                     "stream 1, offset 0xABC: partial file", "root atom offset 0x10: partial file"):
+            self.assertIsNotNone(INCOMPLETE_INPUT.search(line))
+            self.assertEqual(classify_ffmpeg_failure(line)[0], "input_incomplete")
+        for line in ("EOF", "End of file", "partial file", "Invalid NAL unit size", "ac-tex damaged at 5 0", ""):
+            self.assertIsNone(INCOMPLETE_INPUT.search(line))
 
 
 class DeliveryTests(MediaFixtures):
@@ -249,6 +405,132 @@ raise SystemExit(export.main())
         script("color.py", src, "--correct", "--exposure", "0.5", "--keep-alpha", "--alpha-codec", "qtrle", "-o", straight)
         for sc, pc in zip(self._rgba_at(straight, 120, 48)[:3], self._rgba_at(pm, 120, 48)[:3]):
             self.assertAlmostEqual(pc, sc * 64 / 255, delta=2)
+
+    @staticmethod
+    def _bands(path, xs=(8, 24, 40, 56)):
+        """(r, g, b, a) on a 0-255 scale, from 16-bit RGB, at one pixel of each alpha band of a 64x64 file."""
+        rows = []
+        for x in xs:
+            raw = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(path), "-frames:v", "1",
+                                  "-vf", f"format=gbrap16le,crop=1:1:{x}:32", "-f", "rawvideo", "-"],
+                                 stdout=subprocess.PIPE, check=True).stdout
+            g, b, r, a = struct.unpack("<4H", raw)
+            rows.append((r / 257, g / 257, b / 257, a / 257))
+        return rows
+
+    def test_shared_alpha_writer_keeps_the_existing_overlay_precision(self):
+        from _common.alpha import finish_chain
+        self.assertIn("format=gbrap,premultiply=", finish_chain("prores4444", "premultiplied"))
+        self.assertIn("format=gbrap16le,premultiply=", finish_chain("prores4444", "premultiplied", wide=True))
+
+    def test_color_source_alpha_mode_premultiplied_grades_the_straight_colour_453(self):
+        """#453: a premultiplied source (30C050 under alpha 255 / 128 / 64 / 0) graded with --keep-alpha
+        was graded as stored, so a partial band came out lifted or clipped differently from the opaque
+        band. --source-alpha-mode premultiplied divides the colour by the alpha first and multiplies it
+        again after: the alpha is untouched (bit-identical in qtrle, 1 code at 8 bits in ProRes 4444)
+        and the colour of every partial band, divided by its alpha again, is the opaque band's graded
+        colour to 1.5 codes. `straight`, the default, is the command it always was."""
+        lut = OUT / "alpha_pm_grade.cube"
+        lut.write_text("LUT_3D_SIZE 2\n" + "".join(f"{0.9 * r + 0.1} {0.9 * g + 0.05} {0.9 * b}\n"
+                                                  for b in (0, 1) for g in (0, 1) for r in (0, 1)))
+        for codec, pix, line in (("prores4444", "yuva444p10le", ("-c:v", "prores_ks", "-profile:v", "4", "-alpha_bits", "16")),
+                                 ("qtrle", "argb", ("-c:v", "qtrle"))):
+            src = OUT / f"alpha_pm_src_{codec}.mov"
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+               "color=c=0x30C050:s=64x64:r=1:d=1,format=gbrap,geq=a='A':"
+               "r='round(r(X,Y)*A/255)':g='round(g(X,Y)*A/255)':b='round(b(X,Y)*A/255)',".replace("A", "if(lt(X,16),255,if(lt(X,32),128,if(lt(X,48),64,0)))")
+               + f"format={pix}","-frames:v", "1", *line, "-pix_fmt", pix, src)
+            for grade in (("--correct", "--gamma", "1.6"), ("--lut", lut)):
+                with self.subTest(codec=codec, grade=grade[0]):
+                    outs = {}
+                    for mode in ("straight", "premultiplied"):
+                        outs[mode] = OUT / f"alpha_pm_{codec}_{grade[0][2:]}_{mode}.mov"
+                        doc = json.loads(script("color.py", src, *grade, "--keep-alpha", "--alpha-codec", codec,
+                                                "--source-alpha-mode", mode, "--json", "-o", outs[mode]).stdout)
+                        self.assertTrue(doc["verified"], doc["verification"])
+                        self.assertEqual((doc["source_alpha_mode"], self._alpha_step(doc)["source_alpha_mode"]), (mode, mode))
+                    # the alpha plane as it was
+                    a_src, a_out = ([b[3] for b in self._bands(p)] for p in (src, outs["premultiplied"]))
+                    for a, b in zip(a_src, a_out):
+                        self.assertLessEqual(abs(a - b), 0 if codec == "qtrle" else 1.0, (a_src, a_out))
+                    # Test the complete decoded mask, including block boundaries between bands.
+                    def mask(path):
+                        raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1",
+                                                       "-vf", "alphaextract,format=gray16le", "-f", "rawvideo", "-"])
+                        return [value for (value,) in struct.iter_unpack("<H", raw)]
+                    source_mask, output_mask = mask(src), mask(outs["premultiplied"])
+                    self.assertEqual(len(source_mask), len(output_mask))
+                    worst = max(abs(a - b) for a, b in zip(source_mask, output_mask))
+                    self.assertLessEqual(worst, 0 if codec == "qtrle" else 257)
+                    # the opaque band's graded colour, and every partial band straightened again
+                    graded = self._bands(outs["premultiplied"])
+                    opaque = graded[0][:3]
+                    # ProRes holds the colour at 10 bits and meets 1.5 codes. qtrle stores 8: its working format
+                    # (yuva444p's 8-bit planes, which every qtrle grade goes through) and the written premultiplied
+                    # code, half a code wide, are doubled when divided by an alpha of 128, so it is held to 3.5;
+                    # at alpha 64 every error is doubled again (ProRes: 3)
+                    tols = (3.5, 3.5) if codec == "qtrle" else (1.5, 3.0)
+                    for band, alpha, tol in zip(graded[1:3], (128, 64), tols):
+                        self.assertAlmostEqual(band[3], alpha, delta=1.0)
+                        for got, want in zip(band[:3], opaque):
+                            self.assertAlmostEqual(got * 255 / band[3], want, delta=tol, msg=(graded,))
+                    self.assertEqual(graded[3][:4], (0, 0, 0, 0))
+                    self.assertNotEqual(opaque, self._bands(src)[0][:3], "the grade did something")
+                    # graded as stored (straight), a partial band is not the opaque band's colour
+                    wrong = self._bands(outs["straight"])
+                    self.assertGreater(max(abs(c * 255 / wrong[1][3] - o) for c, o in zip(wrong[1][:3], wrong[0][:3])), tols[0])
+        # the default is the command it was; premultiplied adds the division and nothing else
+        src = OUT / "alpha_pm_src_qtrle.mov"
+        cmds = {m: json.loads(script("color.py", src, "--correct", "--exposure", "0.3", "--keep-alpha", *m_args, "--dry-run",
+                                      "--json", "-o", OUT / "alpha_pm_dry.mov").stdout)["commands"][0]
+                for m, m_args in (("default", ()), ("straight", ("--source-alpha-mode", "straight")),
+                                  ("premultiplied", ("--source-alpha-mode", "premultiplied")))}
+        plan = json.loads(script("color.py", src, "--correct", "--gamma", "1.6", "--keep-alpha", "--source-alpha-mode",
+                                 "premultiplied", "--dry-run", "--json", "-o", OUT / "alpha_pm_dry.mov").stdout)
+        self.assertEqual((plan["source_alpha_mode"], plan["alpha_mode"]), ("premultiplied", "premultiplied"))
+        self.assertEqual(cmds["default"], cmds["straight"])
+        self.assertNotIn("unpremultiply", cmds["straight"])
+        self.assertRegex(cmds["premultiplied"], r"format=gbrapf32le,(?:setparams=alpha_mode=premultiplied,)?unpremultiply=inplace=1")
+        proc = script("color.py", src, "--correct", "--exposure", "0.3", "--source-alpha-mode", "premultiplied", "--json",
+                      "-o", OUT / "alpha_pm_x.mp4", expect_fail=True)
+        err = json.loads(proc.stdout)["error"]
+        self.assertEqual((err["kind"], err["reason"]), ("input", "source_alpha_mode_needs_keep_alpha"))
+
+    def test_color_source_alpha_mode_premultiplied_on_a_tagged_master_matches_straight_740(self):
+        """#740: on a BT.709-tagged premultiplied ProRes 4444 master the premultiplied run's
+        colour was written by the BT.601 matrix while the stream was tagged BT.709 -- the wide
+        merge leg converted the graded YUV with `format=gbrp16le`'s swscale default. The opaque
+        pixel must be the straight run's graded colour, within rounding (the reporter's read
+        181,129,75 where the straight run wrote 177,126,77)."""
+        bands = "if(lt(X,16),255,if(lt(X,32),128,if(lt(X,48),64,0)))"
+        src = OUT / "alpha_pm_709_src.mov"
+        # The frames carry the tags themselves as well as the encoder options: the FFmpeg 7.1
+        # Debian CI job takes the probe's colour from the frames, so options alone would leave
+        # the fixture unable to satisfy its own premise there.
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+           "color=c=0x30C050:s=64x64:r=1:d=1,format=gbrap,geq=a='" + bands + "':"
+           "r='round(r(X,Y)*" + bands + "/255)':g='round(g(X,Y)*" + bands + "/255)':"
+           "b='round(b(X,Y)*" + bands + "/255)',format=yuva444p10le,"
+           "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709",
+           "-frames:v", "1", "-c:v", "prores_ks", "-profile:v", "4", "-pix_fmt", "yuva444p10le",
+           "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", src)
+        self.assertEqual(probe(str(src))["video"]["color_space"], "bt709", "the fixture is the tagged one")
+        outs = {}
+        for mode in ("straight", "premultiplied"):
+            outs[mode] = OUT / f"alpha_pm_709_{mode}.mov"
+            doc = json.loads(script("color.py", src, "--correct", "--gamma", "1.6", "--keep-alpha",
+                                    "--alpha-codec", "prores4444", "--source-alpha-mode", mode,
+                                    "--json", "-o", outs[mode]).stdout)
+            self.assertTrue(doc["verified"], doc["verification"])
+        straight = self._bands(outs["straight"], xs=(8,))[0][:3]
+        premultiplied = self._bands(outs["premultiplied"], xs=(8,))[0][:3]
+        for got, want in zip(premultiplied, straight):
+            self.assertAlmostEqual(got, want, delta=2.0, msg=(straight, premultiplied))
+        plan = json.loads(script("color.py", src, "--correct", "--gamma", "1.6", "--keep-alpha",
+                                 "--alpha-codec", "prores4444", "--source-alpha-mode", "premultiplied",
+                                 "--dry-run", "--json", "-o", OUT / "alpha_pm_709_dry.mov").stdout)
+        self.assertIn("scale=in_color_matrix=bt709,format=gbrp16le", plan["commands"][0],
+                      "the wide merge leg reads the graded BT.709 YUV with that matrix")
 
     def test_color_keep_alpha_grades_an_rgb_source_tagged_gbr(self):
         """#454: FFmpeg's PNG encoder tags its stream colorspace `gbr` in .mov/.mkv, and the alpha
@@ -1147,7 +1429,7 @@ raise SystemExit(export.main())
         """Eval 7: every platform job ran export -> loudness.py -> export again. --normalize runs
         the levels pass on the written file (audio only) so one export delivers the spec."""
         out = OUT / "export_normalize.mp4"
-        proc = script("export.py", OUT / "source.mp4", "--preset", "x", "--normalize", "-o", out, "--fast", "--json", "--overwrite")
+        proc = script("export.py", self.src, "--preset", "x", "--normalize", "-o", out, "--fast", "--json", "--overwrite")
         d = json.loads(proc.stdout)
         self.assertEqual(d["status"], "completed")
         self.assertTrue(d["loudness"]["ok"], d["loudness"])
@@ -1161,27 +1443,27 @@ raise SystemExit(export.main())
         precious = OUT / "export_normalize_loudnorm.mp4"
         precious.write_bytes(b"PRECIOUS")
         try:
-            script("export.py", OUT / "source.mp4", "--preset", "x", "--normalize", "-o", out, "--fast", "--json", "--overwrite")
+            script("export.py", self.src, "--preset", "x", "--normalize", "-o", out, "--fast", "--json", "--overwrite")
             self.assertEqual(precious.read_bytes(), b"PRECIOUS")
         finally:
             precious.unlink()
         # --normalize on a preset without a loudness spec is refused; under --dry-run it says what it would do
-        d = json.loads(script("export.py", OUT / "source.mp4", "--preset", "h265", "--normalize", "-o", OUT / "export_norm_h265.mp4", "--json", expect_fail=True).stdout)
+        d = json.loads(script("export.py", self.src, "--preset", "h265", "--normalize", "-o", OUT / "export_norm_h265.mp4", "--json", expect_fail=True).stdout)
         self.assertEqual(d["error"]["kind"], "input")
-        d = json.loads(script("export.py", OUT / "source.mp4", "--preset", "x", "--normalize", "-o", out, "--dry-run", "--json").stdout)
+        d = json.loads(script("export.py", self.src, "--preset", "x", "--normalize", "-o", out, "--dry-run", "--json").stdout)
         self.assertTrue(any("--normalize" in n for n in d.get("notes", [])), d)
         # 4.0.0 (#579): a platform preset meets its loudness without the flag; --no-normalize
         # (3.x's default) reports the same file and does not fix it
-        d = json.loads(script("export.py", OUT / "source.mp4", "--preset", "x", "-o", out, "--fast", "--json", "--overwrite").stdout)
+        d = json.loads(script("export.py", self.src, "--preset", "x", "-o", out, "--fast", "--json", "--overwrite").stdout)
         self.assertTrue(d["loudness"]["ok"], d["loudness"])
         self.assertIs(d["loudness"]["normalized"], True)
-        proc = script("export.py", OUT / "source.mp4", "--preset", "x", "--no-normalize", "-o", out, "--fast", "--json", "--overwrite")
+        proc = script("export.py", self.src, "--preset", "x", "--no-normalize", "-o", out, "--fast", "--json", "--overwrite")
         d = json.loads(proc.stdout)
         self.assertFalse(d["loudness"]["ok"])
         self.assertIs(d["loudness"]["normalized"], False)
         self.assertIn("loudness measured without export correction", proc.stderr)
         self.assertIn("--normalize", " ".join(d["notes"]))
-        d = json.loads(script("export.py", OUT / "source.mp4", "--preset", "h265", "--no-normalize", "-o", OUT / "export_norm_h265.mp4",
+        d = json.loads(script("export.py", self.src, "--preset", "h265", "--no-normalize", "-o", OUT / "export_norm_h265.mp4",
                               "--json", expect_fail=True).stdout)
         self.assertEqual(d["error"]["kind"], "input")
 
@@ -1639,6 +1921,23 @@ class SourceCarryTests(MediaFixtures):
                   "-of", "csv=p=0", path).stdout.split()
         return sorted(set(tags))
 
+    def test_a_stream_copy_cut_of_an_mxf_keeps_the_start_timecode_of_the_keyframe_it_lands_on(self):
+        """#696: `cut --start 1.5` of an MXF (MPEG-2, GOP 12 at 25 fps, 01:00:00:00) landed on the
+        keyframe at 1.44 s but seek_keyframe read the one at 0.96 s: seek_shift took the MXF for a
+        demuxer that seeks by dts and asked 3/23 s early, though its demuxer seeks by pts like
+        MOV's. The label was withheld, so source_carry listed the timecode as dropped. The read
+        lands where ffmpeg does (frame 36, 01:00:01:11) and the label is written."""
+        import cut
+        src = OUT / "tc_mxf.mxf"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=5",
+           "-f", "lavfi", "-i", "sine=r=48000:d=5", "-c:v", "mpeg2video", "-g", "12", "-bf", "0", "-c:a", "pcm_s16le",
+           "-timecode", "01:00:00:00", src)
+        self.assertAlmostEqual(cut.seek_keyframe(str(src), 1.5)[0], 1.44, places=3)
+        doc = json.loads(script("cut.py", src, "--start", "1.5", "--end", "3", "-o", OUT / "tc_mxf_cut.mxf",
+                                "--overwrite", "--json").stdout)
+        self.assertEqual([t for t in self._timecode_written(OUT / "tc_mxf_cut.mxf") if t != ","], ["01:00:01:11"])
+        self.assertIn("timecode", (doc.get("source_carry") or {}).get("kept", []), doc.get("source_carry"))
+
     def test_a_cut_before_a_late_picture_keeps_the_start_timecode_of_its_first_frame(self):
         """A source whose video starts after the file's origin (0.5 s here): a re-encoded cut from
         0.2 s and a fit trim from 0 both start on the picture's first frame, but the grid lookup
@@ -1680,6 +1979,25 @@ class SourceCarryTests(MediaFixtures):
                                     "--overwrite", "--json").stdout)
             self.assertEqual(self._timecode_written(OUT / name), [want], args)
             self.assertIn("timecode", (doc.get("source_carry") or {}).get("kept", []), f"{args}: {doc.get('source_carry')}")
+
+    def test_every_tool_that_takes_fps_counts_the_start_timecode_at_it(self):
+        """#470: fit was fixed, and proxy, denoise, crop, redact, straighten and sphere --fps 50 on
+        a 25 fps source starting 01:00:00:12 still wrote 01:00:00:12 (0.48 s past the hour at 25,
+        0.24 s at 50). The label is relabelled where the rate is forced (decision.cfr_args), so
+        every tool that passes its --fps there gets it; the same rate leaves the label as it was."""
+        src = OUT / "tc25_tools.mov"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=1",
+           "-f", "lavfi", "-i", "sine=d=1", "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-timecode", "01:00:00:12", src)
+        tools = (("proxy.py", []), ("denoise.py", []), ("crop.py", ["--x", "0", "--y", "0", "--width", "80", "--height", "48"]),
+                 ("redact.py", ["--x", "0", "--y", "0", "--width", "40", "--height", "40"]), ("straighten.py", ["--degrees", "2"]),
+                 ("sphere.py", []))
+        for tool, extra in tools:
+            for fps, want in (("50", "01:00:00:24"), ("25", "01:00:00:12")):
+                out = OUT / f"tc25_{tool[:-3]}_{fps}.mov"
+                doc = json.loads(script(tool, src, *extra, "--fps", fps, "-o", out, "--overwrite", "--json").stdout)
+                self.assertEqual(doc["status"], "completed", (tool, doc.get("error")))
+                self.assertEqual(self._timecode_written(out), [want], (tool, fps))
 
     def test_the_start_label_rounds_once_and_a_rate_below_one_fps_drops_it(self):
         """00:00:00:02 at 25 fps plus 0.08 s is 4.8 frames at 30 fps: rounded once it is frame 5,
@@ -1738,6 +2056,104 @@ class GeometryAuditDeliveryTests(unittest.TestCase):
         self.assertEqual((v["width"], v["height"], v["sample_aspect_ratio"]), (1280, 720, "1:1"))
         rgb = frame_rgb(out, 0.5, 8, 360)
         self.assertGreater(rgb[0], 180, rgb)
+
+    def test_a_crop_that_keeps_less_than_half_of_the_picture_is_said(self):
+        """#688, the sibling of #665: `--fit crop` to a frame of the other shape cut away most of the
+        picture and said nothing (a 16:9 clip into 9:16 keeps the centre 32%). fit, export and join
+        warn `picture_mostly_cropped` with the fraction; a crop that keeps more than half (16:9 to
+        4:3, 75%) and a crop to the same shape say nothing. The file is unchanged."""
+        src = OUT / "wide_crop.mp4"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=25:d=1", "-f", "lavfi",
+           "-i", "sine=d=1", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src)
+        def fractions(tool, *argv):
+            doc = json.loads(script(tool, *argv, "--dry-run", "-o", OUT / "crop_plan.mp4", "--json").stdout)
+            return [w.get("fraction") for w in (doc.get("diagnostics") or {}).get("warnings", []) if w.get("code") == "picture_mostly_cropped"]
+        self.assertEqual(fractions("fit.py", src, "--aspect", "9:16", "--width", "1080", "--fit", "crop"), [0.316])
+        self.assertEqual(fractions("export.py", src, "--preset", "reels", "--fit", "crop"), [0.316])
+        self.assertEqual(fractions("join.py", src, src, "--width", "1080", "--height", "1920", "--fit", "crop", "--transition", "none"), [0.316])  # the same clip twice: one warning
+        self.assertEqual(fractions("fit.py", src, "--aspect", "4:3", "--fit", "crop"), [])
+        self.assertEqual(fractions("export.py", src, "--preset", "youtube", "--fit", "crop"), [])
+
+    def test_a_picture_that_is_mostly_bars_in_the_frame_is_said(self):
+        """#665: a 720x1280 clip through `export --preset youtube` came out 1920x1080 with the picture
+        a third of the frame, `verified: true` and nothing said (a reader's test of 4.2.2). The file
+        is the frame the preset asks for; the warning says what that did to the picture and names
+        the other outcomes. A frame of the source's shape, a crop, a blurred background (a chosen
+        look) and a square frame around 16:9 (56%) say nothing."""
+        from _fixtures import tiny_clip
+        tall, wide = OUT / "small_frame_tall.mp4", OUT / "small_frame_wide.mp4"
+        tiny_clip(tall, "testsrc2=s=180x320:r=25", audio=True)
+        tiny_clip(wide, "testsrc2=s=320x180:r=25", audio=True)
+
+        def warned(tool, src, *args):
+            doc = json.loads(script(tool, src, *args, "-o", OUT / "small_frame_out.mp4", "--overwrite", "--json").stdout)
+            return [w for w in (doc.get("diagnostics") or {}).get("warnings") or [] if w["code"] == "picture_small_in_frame"], doc
+
+        for tool, src, args, frame in (("export.py", tall, ["--preset", "youtube", "--no-normalize"], "1920x1080"),
+                                       ("export.py", wide, ["--preset", "reels", "--no-normalize"], "1080x1920"),
+                                       ("fit.py", wide, ["--aspect", "9:16"], None)):
+            with self.subTest(tool=tool, args=args):
+                got, doc = warned(tool, src, *args)
+                self.assertEqual(len(got), 1, doc.get("diagnostics"))
+                self.assertAlmostEqual(got[0]["fraction"], 0.316, delta=0.01)
+                self.assertIn("--fit crop", got[0]["message"])
+                if frame:
+                    self.assertEqual(got[0]["frame"], frame)
+                # said, and no verification step added: the file is the frame asked for
+                self.assertNotIn("picture", json.dumps([s for s in doc["verification"] if s.get("ok") is False]))
+        for tool, src, args in (("export.py", wide, ["--preset", "youtube", "--no-normalize"]),
+                                ("export.py", tall, ["--preset", "reels", "--no-normalize"]),
+                                ("export.py", wide, ["--preset", "reels", "--fit", "crop", "--no-normalize"]),
+                                ("export.py", wide, ["--preset", "reels", "--pad-fill", "blur", "--no-normalize"]),
+                                ("export.py", wide, ["--preset", "linkedin", "--no-normalize"]),
+                                ("fit.py", wide, ["--aspect", "9:16", "--fit", "blur"]),
+                                ("fit.py", wide, ["--aspect", "9:16", "--fit", "crop"]),
+                                ("fit.py", wide, ["--aspect", "1:1"])):
+            with self.subTest(tool=tool, args=args, says="nothing"):
+                self.assertEqual(warned(tool, src, *args)[0], [])
+
+    def test_a_frame_taken_to_look_at_is_not_enlarged(self):
+        """`look.py --at` scaled every frame to --width (default 1280): a 720x1280 clip's frame came
+        out 1280x2276, soft and over 2 MB (a reader's test of 4.2.2). A frame to inspect is the
+        source's pixels: --width is its upper bound. A sheet's width is still the one asked."""
+        from _fixtures import tiny_clip
+        src = tiny_clip(OUT / "look_small_src.mp4", "testsrc2=s=180x320:r=25")
+
+        def size(*args):
+            png = OUT / "look_small.png"
+            script("look.py", src, *args, "--no-timecode", "-o", png, "--overwrite")
+            v = probe(str(png))["video"]
+            return v["width"], v["height"]
+
+        self.assertEqual(size("--at", "0.5"), (180, 320))
+        self.assertEqual(size("--at", "0.5", "--width", "90"), (90, 160))
+        self.assertEqual(size("--at", "0.5", "--width", "4000"), (180, 320))
+        self.assertEqual(size("--tiles", "2x1", "--width", "400")[0], 400 + 2 * 3)
+
+    def test_a_small_frame_is_said_and_an_enlarged_one_is_enlarged_with_lanczos(self):
+        """A 1280x720 clip made 9:16 with `fit.py --aspect 9:16` is 406x720: the source's size is
+        kept, by decision, and nothing said that a delivery frame is 1080x1920. And a frame that is
+        enlarged (fit with a size, an export preset larger than the clip) was scaled with swscale's
+        default. The note names the size option; an enlarging command carries `-sws_flags lanczos`;
+        a frame of the source's size or smaller is the command it was."""
+        from _fixtures import tiny_clip
+        src = tiny_clip(OUT / "enlarge_src.mp4", "testsrc2=s=320x180:r=25", audio=True)
+
+        def run_tool(tool, *args):
+            doc = json.loads(script(tool, src, *args, "-o", OUT / "enlarge_out.mp4", "--overwrite", "--json").stdout)
+            v = doc["probe"]["video"]
+            return (v["width"], v["height"]), any("-sws_flags lanczos" in c for c in doc["commands"]), " ".join(doc.get("notes") or [])
+
+        size, lanczos, notes = run_tool("fit.py", "--aspect", "9:16", "--fit", "crop")
+        self.assertEqual((size, lanczos), ((102, 180), False))
+        self.assertIn("--width 1080", notes)
+        size, lanczos, notes = run_tool("fit.py", "--aspect", "9:16", "--fit", "crop", "--width", "1080")
+        self.assertEqual((size, lanczos), ((1080, 1920), True))
+        self.assertNotIn("--width 1080 gives", notes)
+        self.assertEqual(run_tool("fit.py", "--height", "90")[:2], ((160, 90), False))
+        self.assertEqual(run_tool("fit.py", "--aspect", "16:9")[1:], (False, ""), "the source's own shape and size: nothing to say")
+        self.assertEqual(run_tool("export.py", "--preset", "x", "--no-normalize")[:2], ((1280, 720), True))
+        self.assertEqual(run_tool("export.py", "--preset", "x", "--no-scale", "--no-normalize")[:2], ((320, 180), False))
 
 
 class KeyFillRangeTests(unittest.TestCase):

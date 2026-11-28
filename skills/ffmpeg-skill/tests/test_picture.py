@@ -15,11 +15,13 @@ import re
 import shlex
 import shutil
 import subprocess
+import struct
 import sys
 import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _fixtures import MediaFixtures, OUT, SCRIPTS, TONES, frame_rgb, legal_range_clip, sar_clip, tiny_clip, _ass_advance, _ass_ink_columns, _ass_ink_rows, _emoji_assets, _families_for, _family_installed, _frame_ink, _is_faststart, _no_fontconfig, _pixel_at, script, sh  # noqa: E402
@@ -1233,6 +1235,39 @@ class PictureTests(MediaFixtures):
         for code in ("en", "ja", "es"):
             self.assertIn(code, subs_row[0]["value"])
 
+    def test_a_cue_ends_with_the_picture_it_is_laid_on(self):
+        """#776: --min-duration lengthened a short last cue past the picture's end, so a 3.13 s
+        picture was muxed into a 3.8 s container (a copy export kept it) and the burn's adjusted
+        SRT named times past the last frame. Every path through layout_cues, by both reasons (the
+        minimum duration, the cue's own end), ends the cue with the picture and says so; a cue wholly
+        after the picture keeps its own times and is not lengthened."""
+        clip = OUT / "held_end_vfr.mp4"
+        sh("ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=30:duration=4",
+           "-vf", "select='gt(random(1)\\,0.3)'", "-fps_mode", "vfr", "-t", "3.22", "-c:v", "libx264",
+           "-preset", "veryfast", "-pix_fmt", "yuv420p", clip)
+        end = float(probe(str(clip))["video"]["duration"])
+        self.assertLess(end, 3.3)  # the fixture: a picture that ends before either cue would
+        for reason, last in (("--min-duration", "00:00:02,800 --> 00:00:03,000"), ("its own end", "00:00:02,800 --> 00:00:04,000")):
+            srt = OUT / "held_end.srt"
+            srt.write_text(f"1\n00:00:00,500 --> 00:00:02,000\nHello\n\n2\n{last}\nBye\n\n", encoding="utf-8")
+            for mode, ext in (("mux", ".mkv"), ("mux", ".mp4"), ("burn", ".mp4")):
+                with self.subTest(reason=reason, mode=mode, ext=ext):
+                    out = OUT / f"held_end_{mode}_{reason[:3].strip('-')}{ext}"
+                    for p in (out, out.with_name(out.stem + "_adjusted.srt")):
+                        p.unlink(missing_ok=True)
+                    doc = json.loads(script("caption.py", clip, "--mode", mode, "--srt", srt, "-o", out, "--json").stdout)
+                    self.assertIn(f"cue 2 ends with the picture at {end:.3f} s, not at "
+                                  f"{3.8 if reason == '--min-duration' else 4.0:.3f} s ({reason})", doc["notes"])
+                    self.assertLessEqual(doc["probe"]["duration"], end + 0.05, doc["wrote"])
+                    held = out.with_name(out.stem + "_adjusted.srt").read_text(encoding="utf-8")
+                    self.assertIn(f"00:00:02,800 --> 00:00:0{end:.3f}".replace(".", ","), held)
+        srt.write_text("1\n00:00:00,500 --> 00:00:02,000\nHello\n\n2\n00:00:03,500 --> 00:00:03,700\nlate\n\n", encoding="utf-8")
+        out = OUT / "held_end_after.mkv"
+        out.unlink(missing_ok=True)
+        doc = json.loads(script("caption.py", clip, "--mode", "mux", "--srt", srt, "-o", out, "--json").stdout)
+        self.assertAlmostEqual(doc["probe"]["duration"], 3.7, places=2)  # 4.5 when it was lengthened
+        self.assertFalse([n for n in doc.get("notes") or [] if "ends with the picture" in n])
+
     def test_offset_shifts_every_track_of_a_multi_track_mux(self):
         """Audit A61: --offset moved the first --srt of a multi-track mux and left the other
         languages where they were; the layout flags are the first track's, and a note says so."""
@@ -2336,7 +2371,7 @@ class PictureTests(MediaFixtures):
     def test_graphics_templates(self):
         brand = OUT / "brand.json"
         brand.write_text(json.dumps({"font": "DejaVu Sans", "colors": {"primary": "FF6A00", "text": "FFFFFF", "background": "0B1D2A"},
-                                     "logo": "logo.png", "logo_position": "top-right", "logo_scale": 140, "safe_margin": 40,
+                                     "logo": str(self.logo), "logo_position": "top-right", "logo_scale": 140, "safe_margin": 40,
                                      "caption": {"size": 28, "position": "bottom", "animate": "pop", "karaoke": True, "bold": True}}), encoding="utf-8")
         cases = {
             "lower-third": ["--name", "Ada Lovelace", "--title", "Analyst", "--start", "1", "--end", "6"],
@@ -3652,6 +3687,8 @@ class RgbAndStillConversionTests(unittest.TestCase):
         d = self.dir
         clips = {}
         for name, vf, tag in (("un", "out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown", ()),
+                              ("709", "out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                               ("-x264-params", "colorprim=bt709:transfer=bt709:colormatrix=bt709")),
                               ("601", "out_color_matrix=bt601:out_range=tv,format=yuv420p",
                                ("-x264-params", "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m"))):
             clips[name] = d / f"mix_{name}.mp4"
@@ -3665,31 +3702,61 @@ class RgbAndStillConversionTests(unittest.TestCase):
             self.assertIn(probe(str(clip))["video"].get("color_space"), (None, "unknown", "unspecified"), clip.name)
         pip = [(384 + 12 + k * 128, 128 + 12, 384 + (k + 1) * 128 - 12, 256 - 12) for k in range(3)]
         main = [(k * 256 + 20, 20, k * 256 + 236, 100) for k in range(3)]
-        for a, b in (("un", "601"), ("601", "un")):
+        self.assertEqual(probe(str(clips["709"]))["video"].get("color_space"), "bt709")
+
+        def assert_tags(out):
+            # ffprobe reads the written stream, not the command's planned encoder options.
+            doc = json.loads(sh("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                "stream=color_space,color_primaries,color_transfer", "-of", "json", out).stdout)
+            stream = doc["streams"][0]
+            self.assertEqual(tuple(stream.get(k) for k in ("color_space", "color_primaries", "color_transfer")),
+                             ("bt709", "bt709", "bt709"), out.name)
+        # #696: an already tagged 709 input needs no conversion, but its untagged neighbour
+        # still needs a label. With the clips reversed, the tagged picture shifted instead.
+        for a, b in (("un", "601"), ("601", "un"), ("un", "709"), ("709", "un")):
+            out = d / f"mix_grid_{a}_{b}.mp4"
+            script("grid.py", clips[a], clips[b], "--cols", "2", "--rows", "1", "--label", "none",
+                   "--cell-width", "384", "--cell-height", "128", "--fast", "-o", out)
+            if "709" in (a, b):
+                assert_tags(out)
+            for offset, name in ((0, a), (384, b)):
+                with self.subTest(tool="grid.py", order=(a, b), clip=name):
+                    self._assert_colours(out, self._bars(offset, 0, 2), self.COLOURS)
             out = d / f"mix_join_{a}_{b}.mp4"
             script("join.py", clips[a], clips[b], "--transition", "none", "--fast", "-o", out)
+            if "709" in (a, b):
+                assert_tags(out)
             for t, name in ((0.5, a), (2.5, b)):
                 with self.subTest(tool="join.py", order=(a, b), clip=name):
                     self._assert_colours(out, self._bars(0, 0, 2), self.COLOURS, t)
             out = d / f"mix_broll_{a}_{b}.mp4"
             script("broll.py", clips[a], "--insert", clips[b], "--at", "0.5", "--duration", "1", "--fast", "-o", out)
+            if "709" in (a, b):
+                assert_tags(out)
             for t, name in ((0.2, a), (1.0, b)):
                 with self.subTest(tool="broll.py", order=(a, b), clip=name):
                     self._assert_colours(out, self._bars(0, 0, 2), self.COLOURS, t)
             out = d / f"mix_multicam_{a}_{b}.mp4"
             script("multicam.py", clips[a], clips[b], "--switch", "0-1:0,1-2:1", "--fast", "-o", out)
+            if "709" in (a, b):
+                assert_tags(out)
             for t, name in ((0.5, a), (1.5, b)):
                 with self.subTest(tool="multicam.py", order=(a, b), clip=name):
                     self._assert_colours(out, self._bars(0, 0, 2), self.COLOURS, t)
-        for main_clip, pip_clip in ((big, clips["601"]), (d / "base601big.mp4", clips["un"])):
+        # overlay already labels an untagged source beside a tagged peer independently of
+        # mix_color_chains, and needs its own alpha-preserving conversion path.
+        for main_clip, pip_clip in ((big, clips["601"]), (d / "base601big.mp4", clips["un"]),
+                                    (big, clips["709"]), (d / "base709.mp4", clips["un"])):
             if not main_clip.exists():
                 sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-loop", "1", "-framerate", "25", "-i", d / "bars.png",
                    "-f", "lavfi", "-i", "sine=d=1", "-t", "1", "-vf",
                    "scale=768:256:flags=neighbor:out_color_matrix=bt601:out_range=tv,format=yuv420p", "-c:v", "libx264",
                    "-preset", "ultrafast", "-crf", "1", "-pix_fmt", "yuv420p", "-x264-params",
                    "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m", "-c:a", "aac", "-shortest", main_clip)
-            out = d / f"mix_overlay_{main_clip.stem}.mp4"
+            out = d / f"mix_overlay_{main_clip.stem}_{pip_clip.stem}.mp4"
             script("overlay.py", main_clip, "--video", pip_clip, "--position", "bottom-right", "--margin", "0", "--fast", "-o", out)
+            if main_clip.name == "base709.mp4" or pip_clip == clips["709"]:
+                assert_tags(out)
             for part, rects in (("main", main), ("pip", pip)):
                 with self.subTest(tool="overlay.py --video", main=main_clip.name, part=part):
                     self._assert_colours(out, rects, self.COLOURS)
@@ -4198,8 +4265,8 @@ class ScriptFontTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             collection = Path(root) / "custom.ttc"
             collection.touch()
-            faces = (f"{collection}\t0\tCustom\tCustom-Regular\tTrueType\t80\t0\tCustom Regular\n"
-                     f"{collection}\t1\tCustom\tCustom-Bold\tTrueType\t200\t0\tCustom Bold\n")
+            faces = (f"{collection}\t0\tCustom\tCustom-Regular\tTrueType\t80\t0\tCustom Regular\tTrue\n"
+                     f"{collection}\t1\tCustom\tCustom-Bold\tTrueType\t200\t0\tCustom Bold\tTrue\n")
             with unittest.mock.patch.object(fonts, "_safe_which", return_value="fc-scan"), \
                  unittest.mock.patch.object(fonts.subprocess, "run") as scan, \
                  unittest.mock.patch.object(fonts, "warn") as warn:
@@ -6692,7 +6759,8 @@ class CaptionTextFidelityTests(unittest.TestCase):
 
         # never emoji: not in emoji-data at all, or text-default with nothing asking for the picture
         for text in ("♪", "♫", "✓", "★", "☆", "→", "♥", "✔",
-                     "☺", "❤", "☀", "⬆", "\U0001F0A1", "♥︎"):
+                     "☺", "❤", "☀", "⬆", "\U0001F0A1", "♥︎",
+                     "🌡", "🍽", "🏳", "🖥", "🛳", "🌡\ufe0e"):
             with self.subTest(text=text):
                 self.assertEqual(names(text), [])
                 self.assertEqual(names("a %s b" % text), [])
@@ -6702,7 +6770,9 @@ class CaptionTextFidelityTests(unittest.TestCase):
         for text, want in (("✅", ["2705"]), ("✨", ["2728"]), ("⭐", ["2b50"]),
                            ("⚡", ["26a1"]), ("\U0001F004", ["1f004"]),
                            ("❤️", ["2764-fe0f"]), ("♥️", ["2665-fe0f"]),
-                           ("✔️", ["2714-fe0f"]), ("☝\U0001F3FD", ["261d-1f3fd"]),
+                           ("✔️", ["2714-fe0f"]), ("🌡️", ["1f321-fe0f"]),
+                           ("🍽️", ["1f37d-fe0f"]), ("🖥️", ["1f5a5-fe0f"]),
+                           ("🛳️", ["1f6f3-fe0f"]), ("☝\U0001F3FD", ["261d-1f3fd"]),
                            ("\U0001F3C3‍♀️", ["1f3c3-200d-2640-fe0f"]),
                            ("\U0001F469‍❤️‍\U0001F468", ["1f469-200d-2764-fe0f-200d-1f468"]),
                            ("⛹️‍♂️", ["26f9-fe0f-200d-2642-fe0f"])):
@@ -6723,8 +6793,8 @@ class CaptionTextFidelityTests(unittest.TestCase):
             self.assertEqual(caption.plan_emoji([(0.0, 2.0, "♪ La la la ♪"),
                                                  (2.0, 4.0, "Done ✓")], args, 640, 360),
                              ([(0.0, 2.0, "♪ La la la ♪"), (2.0, 4.0, "Done ✓")], None))
-            cues, plan = caption.plan_emoji([(0.0, 2.0, "♪ Party \U0001F389 ★")], args, 640, 360)
-        self.assertEqual(cues[0][2], "♪ Party ★")
+            cues, plan = caption.plan_emoji([(0.0, 2.0, "♪ Party \U0001F389 ★ 🌡")], args, 640, 360)
+        self.assertEqual(cues[0][2], "♪ Party ★ 🌡")
         self.assertEqual((plan["count"], plan["clusters"]), (1, ["1f389"]))
 
     # ------------------------------------------------------------ a moved break keeps its space
@@ -8372,11 +8442,8 @@ class RgbStabilizeAndFontsDirTests(unittest.TestCase):
                         for channel, want in zip(got, (0xC0, 0x30, 0x28)):
                             self.assertLessEqual(abs(channel - want), 4)
 
-    def test_a_fonts_dir_without_the_asked_face_reports_the_substitution(self):
-        """caption.py --fonts-dir DIR --font NAME reported font_used.substituted false whatever DIR
-        held: libass looks NAME up in DIR and, with no face of that name there, asks fontconfig as
-        without --fonts-dir. The folder is now read for the face (fc-scan), and without it the font
-        is reported as fontconfig resolves it, a substitution included."""
+    def test_a_fonts_dir_miss_reports_no_established_face(self):
+        """A directory miss cannot establish which face libass selects through fontconfig."""
         if _no_fontconfig() or not shutil.which("fc-scan") or platform.system() == "Windows":
             self.skipTest("needs fontconfig's fc-scan and fc-match")
         face = default_font_file("DejaVu Sans")
@@ -8407,20 +8474,18 @@ class RgbStabilizeAndFontsDirTests(unittest.TestCase):
             with self.subTest(fonts_dir=fonts_dir.name):
                 doc, frame = burn(fonts_dir, "No Such Family 531", f"missing_{fonts_dir.name}")
                 used = doc["font_used"]
-                self.assertTrue(used["substituted"], used)
+                self.assertEqual((used["file"], used["how"], used["family"]), (None, "fonts_dir", "No Such Family 531"))
                 self.assertEqual(used["fonts_dir"], str(fonts_dir))
-                self.assertIn("font_substituted", [f["code"] for f in (doc.get("diagnostics") or {}).get("fallbacks", [])])
-                # what was drawn is the family reported: the same burn asking for it by name
-                _doc, named = burn(fonts_dir, used["family"], f"named_{fonts_dir.name}")
-                self.assertEqual(frame, named, f"libass drew {used['family']}")
+                self.assertTrue(any("alias" in n for n in doc.get("notes", [])))
         # the face that is in the folder is the one reported, by its file
         doc, _ = burn(with_face, "DejaVu Sans", "in_dir")
         used = doc["font_used"]
         self.assertEqual((used["how"], used["substituted"], used["file"]), ("fonts_dir", False, str(with_face / os.path.basename(face))))
-        # an installed family missing from the folder resolves to its own file: no substitution
+        # even an installed family missing from the folder is not claimed as measured
         doc, _ = burn(empty, "DejaVu Sans", "installed_not_in_dir")
         used = doc["font_used"]
-        self.assertEqual((used["how"], used["substituted"], used["fonts_dir"]), ("resolved", False, str(empty)), used)
+        self.assertEqual((used["how"], used["substituted"], used["fonts_dir"]), ("fonts_dir", None, str(empty)), used)  # no file, so not measured (#663)
+        self.assertIsNone(used["file"])
 
     def test_a_fonts_dir_face_is_matched_as_libass_matches_it(self):
         """--fonts-dir names a file only where libass's pick is certain. A face libass does not match
@@ -8566,9 +8631,137 @@ class RgbStabilizeAndFontsDirTests(unittest.TestCase):
                 self.assertEqual(doc["status"], "completed", doc.get("error"))
                 used = doc["font_used"]
                 self.assertEqual((used["how"], used["file"], used["family"], used["substituted"]),
-                                 ("fonts_dir", want, "DejaVu Sans", False))
+                                 ("fonts_dir", want, "DejaVu Sans", False if want else None))  # null with no file (#663)
                 self.assertEqual(any("only in other styles" in n for n in doc.get("notes") or []), want is None, doc.get("notes"))
 
+
+
+class FontsDir545Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if _no_fontconfig() or not shutil.which("fc-scan") or platform.system() == "Windows":
+            raise unittest.SkipTest("needs fontconfig's fc-scan and fc-match")
+        cls.root = OUT / "fonts545"
+        cls.root.mkdir(parents=True, exist_ok=True)
+        cls.base = default_font_file("DejaVu Sans")
+        if not cls.base or "dejavu" not in os.path.basename(cls.base).lower():
+            raise unittest.SkipTest("needs DejaVu Sans")
+        for name in ("private", "bitmap", "competing", "empty"):
+            (cls.root / name).mkdir(exist_ok=True)
+        cls.face(cls.root / "private" / "private.ttf", 400, False)
+        cls.face(cls.root / "competing" / "semibold.ttf", 600, False)
+        cls.face(cls.root / "competing" / "italic.ttf", 700, True)
+        (cls.root / "bitmap" / "face.bdf").write_text("STARTFONT 2.1\nFONT -misc-TriageBitmap545-medium-r-normal--8-80-75-75-p-80-iso10646-1\nSIZE 8 75 75\nFONTBOUNDINGBOX 8 8 0 0\nSTARTPROPERTIES 13\nFONT_ASCENT 8\nFONT_DESCENT 0\nFAMILY_NAME \"Bitmap545\"\nWEIGHT_NAME \"Regular\"\nSLANT \"R\"\nPIXEL_SIZE 8\nPOINT_SIZE 80\nRESOLUTION_X 75\nRESOLUTION_Y 75\nSPACING \"P\"\nAVERAGE_WIDTH 80\nCHARSET_REGISTRY \"ISO10646\"\nCHARSET_ENCODING \"1\"\nENDPROPERTIES\nCHARS 1\nSTARTCHAR A\nENCODING 65\nSWIDTH 1000 0\nDWIDTH 8 0\nBBX 8 8 0 0\nBITMAP\n7E\n42\n42\n7E\n42\n42\n42\n00\nENDCHAR\nENDFONT\n", encoding="ascii")
+        cls.source = cls.root / "source.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=25:d=1",
+           "-c:v", "libx264", "-pix_fmt", "yuv420p", cls.source)
+        cls.cues = cls.root / "cue.srt"
+        cls.cues.write_text("1\n00:00:00,000 --> 00:00:01,000\nAAA\n", encoding="utf-8")
+        for alias in (False, True):
+            conf = cls.root / f"fonts-{alias}.conf"
+            conf.write_text('<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>'
+                            f'<dir>{escape(str(Path(cls.base).parent))}</dir><cachedir>{escape(str(cls.root / "cache"))}</cachedir>'
+                            + ('<alias><family>Review545</family><prefer><family>Unique Sans</family></prefer></alias>' if alias else '')
+                            + '</fontconfig>', encoding="utf-8")
+
+    @classmethod
+    def face(cls, out, weight, italic):
+        data = bytearray(Path(cls.base).read_bytes().replace(b"DejaVu", b"Unique")
+                         .replace("DejaVu".encode("utf-16-be"), "Unique".encode("utf-16-be")))
+        for i in range(struct.unpack_from(">H", data, 4)[0]):
+            rec = 12 + i * 16
+            tag, _, off, length = struct.unpack_from(">4sIII", data, rec)
+            if tag == b"OS/2":
+                struct.pack_into(">H", data, off + 4, weight)
+                struct.pack_into(">H", data, off + 62, 33 if italic else (64 if weight == 400 else 0))
+            elif tag == b"head":
+                struct.pack_into(">H", data, off + 44, 3 if italic else 0)
+            elif tag == b"post":
+                struct.pack_into(">i", data, off + 4, -12 * 65536 if italic else 0)
+            table = bytes(data[off:off + length]) + b"\0" * (-length % 4)
+            struct.pack_into(">I", data, rec + 4, sum(struct.unpack(f">{len(table) // 4}I", table)) & 0xffffffff)
+        out.write_bytes(data)
+
+    def burn(self, folder, family, alias=False, bold=False, karaoke=False):
+        env = dict(os.environ, FONTCONFIG_FILE=str(self.root / f"fonts-{alias}.conf"))
+        out = self.root / f"{folder}-{alias}-{bold}-{karaoke}.mp4"
+        doc = json.loads(script("caption.py", self.source, "--srt", self.cues, "--fonts-dir", self.root / folder,
+                                "--font", family, "--overwrite", "-o", out, "--json",
+                                *(["--bold"] if bold else []), *(["--karaoke"] if karaoke else []), env=env).stdout)
+        cmd = shlex.split(doc["commands"][-1])
+        cmd[cmd.index("-loglevel") + 1] = "info"
+        log = sh(*cmd[:-1], "-frames:v", "1", "-f", "null", "-", env=env).stderr
+        return doc, "\n".join(l for l in log.splitlines() if "fontselect:" in l or "Using font provider " in l)
+
+    def test_alias_does_not_claim_the_installed_fallback(self):
+        for karaoke in (False, True):
+            doc, selected = self.burn("private", "Review545", alias=True, karaoke=karaoke)
+            if "Using font provider fontconfig" in selected:
+                self.assertIn("Unique", selected, "libass must actually select the private alias")
+            self.assertIsNone(doc["font_used"]["file"])
+            self.assertEqual(doc["font_used"]["how"], "fonts_dir")
+            self.assertTrue(any("alias" in n for n in doc.get("notes", [])))
+        doc, selected = self.burn("private", "Review545")
+        if "Using font provider fontconfig" in selected:
+            self.assertNotIn("Unique", selected)
+        self.assertIsNone(doc["font_used"]["file"])
+
+    def test_alias_reporting_does_not_require_a_fontconfig_provider(self):
+        doc = {"font_used": {"file": None, "how": "fonts_dir"}, "notes": ["alias: face not established"]}
+        for provider in ("coretext", "directwrite", None):
+            log = (f"Using font provider {provider}\n" if provider else "") + "fontselect: (Review545, 400, 0) -> Arial, 0, Arial"
+            with unittest.mock.patch.object(self, "burn", return_value=(doc, log)) as burn:
+                self.test_alias_does_not_claim_the_installed_fallback()
+                self.assertEqual(burn.call_count, 3)
+            for used in ({"file": "unmeasured.ttf", "how": "fonts_dir"}, {"file": None, "how": "resolved"}):
+                with unittest.mock.patch.object(self, "burn", return_value=(dict(doc, font_used=used), log)), self.assertRaises(AssertionError):
+                    self.test_alias_does_not_claim_the_installed_fallback()
+
+    def test_unknown_outline_does_not_check_installed_vietnamese_coverage(self):
+        from _common import fonts
+        face = str(self.root / "private" / "private.ttf")
+        for suffix in ("", "\t", "\tunknown"):
+            text = f"{face}\t0\tUnique Sans\tUniqueSans\tTrueType\t80\t0\tUnique Sans" + suffix + "\n"
+            with unittest.mock.patch.object(fonts.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text)), \
+                 unittest.mock.patch.object(fonts, "_installed_face_coverage", return_value=False) as installed, \
+                 unittest.mock.patch.object(fonts, "warn") as warn:
+                fonts.script_font_for_text("đã ăn", font="Unique Sans", font_explicit=True, fonts_dir=str(self.root / "private"))
+                self.assertEqual(warn.call_args.args[1], "font_coverage_unverified")
+                installed.assert_not_called()
+
+    def test_bitmap_does_not_claim_an_unusable_face(self):
+        scan = subprocess.run(["fc-scan", "--format", "%{outline}", str(self.root / "bitmap" / "face.bdf")],
+                              capture_output=True, text=True, timeout=10).stdout
+        if scan != "False":
+            self.skipTest("this FreeType build cannot scan the bitmap fixture")
+        doc, selected = self.burn("bitmap", "Bitmap545")
+        self.assertTrue(selected)
+        self.assertNotIn("Bitmap545, 0,", selected)
+        self.assertIsNone(doc["font_used"]["file"])
+
+    def test_exact_competing_empty_and_unavailable_scan_controls(self):
+        doc, selected = self.burn("private", "Unique Sans")
+        self.assertIn("Unique", selected)
+        self.assertEqual(doc["font_used"]["file"], str(self.root / "private" / "private.ttf"))
+        styles = sh("fc-scan", "--format", "%{weight}:%{slant}\n", *sorted((self.root / "competing").glob("*.ttf"))).stdout
+        self.assertEqual(set(styles.splitlines()), {"180:0", "200:100"})
+        doc, selected = self.burn("competing", "Unique Sans", bold=True)
+        self.assertIn("Unique", selected)
+        self.assertIsNone(doc["font_used"]["file"])
+        doc, _ = self.burn("empty", "DejaVu Sans")
+        self.assertEqual((doc["font_used"]["file"], doc["font_used"]["how"]), (None, "fonts_dir"))
+        from _common import fonts
+        with unittest.mock.patch.object(fonts, "_safe_which", return_value=None):
+            self.assertEqual(fonts.fonts_dir_face(str(self.root / "private"), "Unique Sans"), (None, None))
+
+    def test_missing_or_unreadable_outline_never_claims_a_file(self):
+        from _common import fonts
+        face = str(self.root / "private" / "private.ttf")
+        for suffix in ("", "\t", "\tunknown", "\tFalse"):
+            text = f"{face}\t0\tUnique Sans\tUniqueSans\tTrueType\t80\t0\tUnique Sans" + suffix + "\n"
+            with unittest.mock.patch.object(fonts.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text)):
+                self.assertEqual(fonts.fonts_dir_face(str(self.root / "private"), "Unique Sans"),
+                                 (None, False if suffix == "\tFalse" else None))
 
 class HdrRgbSourceTests(unittest.TestCase):
     """#544: an RGB source that probes BT.2020 or HDR, re-encoded on the 10-bit line that keeps its colour."""
@@ -8690,6 +8883,168 @@ class HdrRgbSourceTests(unittest.TestCase):
                     self._assert_colours(out, "bt2020", f"{name} through {line}")
                     ran += 1
         self.assertGreater(ran, 0, "no variant of the fixture could be made on this FFmpeg")
+
+    def _pq_gbr(self):
+        src = self._source("pq_gbr", ["-color_trc", "smpte2084", "-colorspace", "rgb"])
+        v = probe(str(src))["video"]
+        self.assertRegex(v["pix_fmt"], r"^gbr", "fixture: the source is RGB")
+        self.assertTrue(v["bt2020_or_hdr"], "fixture: the source probes BT.2020 or HDR")
+        return src
+
+    def test_an_hdr_rgb_source_on_a_bt709_line_is_converted_with_the_bt709_matrix(self):
+        """#559: the youtube preset tags BT.709 and made an HDR RGB source's YUV with FFmpeg's BT.601
+        (the red patch C03028 read CE3E26 by the bt709 tag, 14 off): the matrix tag was a claim the
+        pixels did not meet. The primaries and transfer are still not converted (the preset warns)."""
+        if "libx264" not in __import__("_common").ffmpeg_encoders():
+            self.skipTest("needs libx264")
+        src = self._pq_gbr()
+        out = self.dir / "youtube.mp4"
+        doc = json.loads(script("export.py", src, "--preset", "youtube", "-o", out, "--json").stdout)
+        self.assertEqual(doc["status"], "completed", doc.get("error"))
+        w = probe(str(out))["video"]
+        # the stream and the container say the same: on FFmpeg 9 the colr box came from the frames and
+        # kept the source's bt2020/smpte2084 under a bt709 VUI until the frames were relabelled (#711)
+        self.assertEqual((w["color_space"], w["color_primaries"], w["color_transfer"]), ("bt709",) * 3)
+        # the 160x120 picture is centred in 1920x1080 by the preset: 9x, 240 columns of bar
+        read = {k: (want, tuple(frame_rgb(out, 0.4, 240 + x * 9, y * 9, vf="scale=in_color_matrix=bt709:in_range=tv,format=rgb24")))
+                for k, (want, (x, y)) in self.PATCHES.items()}
+        err = {k: max(abs(g - c) for g, c in zip(got, want)) if len(got) == 3 else 255 for k, (want, got) in read.items()}
+        self.assertLessEqual(max(err.values()), self.TOLERANCE, f"youtube: {read}")
+
+    def test_an_editing_master_of_an_hdr_rgb_source_keeps_its_tags_and_names_its_matrix(self):
+        """#559: prores (10-bit), dnxhr and the alpha master wrote no colour tag for an HDR RGB source (or
+        bt709 over BT.601 pixels, 8-bit DNxHR): they carry the source's primaries and transfer and the
+        bt2020nc matrix the picture was converted with, as a YUV source's frames always did."""
+        if "prores_ks" not in __import__("_common").ffmpeg_encoders():
+            self.skipTest("needs prores_ks")
+        src = self._pq_gbr()
+        # the 8-bit DNxHR master is 256x120 at least: the same picture at twice the size
+        big = self.dir / "pq_gbr_320.mkv"
+        sh("ffmpeg", "-y", "-v", "error", "-i", src, "-vf", "scale=320:240:flags=neighbor,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=gbr",
+           "-an", "-c:v", "ffv1", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "rgb", big)
+        alpha = self.dir / "pq_gbrap.mkv"  # the picture of the alpha master, half transparent
+        sh("ffmpeg", "-y", "-v", "error", "-i", src, "-vf", "format=rgba,colorchannelmixer=aa=0.5,format=gbrap10le,setparams=color_primaries=bt2020:color_trc=smpte2084:colorspace=gbr",
+           "-an", "-c:v", "ffv1", "-color_primaries", "bt2020", "-color_trc", "smpte2084", "-colorspace", "rgb", alpha)
+        for preset, source in (("prores", src), ("dnxhr-hq", big), ("prores4444", alpha)):
+            with self.subTest(preset=preset):
+                out = self.dir / f"{preset}.mov"
+                doc = json.loads(script("export.py", source, "--preset", preset, "-o", out, "--json").stdout)
+                self.assertEqual(doc["status"], "completed", doc.get("error"))
+                w = probe(str(out))["video"]
+                self.assertEqual((w["color_space"], w["color_primaries"], w["color_transfer"]), ("bt2020nc", "bt2020", "smpte2084"))
+                if source != big:
+                    self._assert_colours(out, "bt2020", preset)
+
+class PlacementTests(unittest.TestCase):
+    """#547: caption, overlay and graphics report the box of what they drew, measured. Each case
+    reads the written file at the instant the layer is on screen and finds what changed against
+    the same instant of the source: the box the result gives has to be that box."""
+
+    W, H = 640, 360
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = OUT / "placement547"
+        cls.dir.mkdir(parents=True, exist_ok=True)
+        q = ("ffmpeg", "-y", "-hide_banner", "-loglevel", "error")
+        cls.src = cls.dir / "base.mp4"
+        sh(*q, "-f", "lavfi", "-i", f"color=c=0x30406a:s={cls.W}x{cls.H}:r=25:d=4", "-f", "lavfi", "-i", "sine=d=4", "-shortest",
+           "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", cls.src)
+        cls.logo = cls.dir / "logo.png"
+        sh(*q, "-f", "lavfi", "-i", "color=c=red:s=100x60", "-frames:v", "1", cls.logo)
+
+    def gray(self, path, at):
+        return subprocess.run(["ffmpeg", "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1", "-vf", "format=gray",
+                               "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+
+    def changed_box(self, out, at, step=40):
+        """(x, y, w, h) of the pixels of `out` at `at` that differ from the source's by more than `step`."""
+        a, b, W = self.gray(self.src, at), self.gray(out, at), self.W
+        hit = [i for i in range(len(a)) if abs(a[i] - b[i]) > step]
+        xs, ys = [i % W for i in hit], [i // W for i in hit]
+        return min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+
+    def run_tool(self, tool, name, *args):
+        out = self.dir / name
+        doc = json.loads(script(tool, self.src, *args, "-o", out, "--json").stdout)
+        self.assertEqual(doc["status"], "completed", doc.get("error"))
+        return doc, out
+
+    def assertBox(self, doc, box, tol):
+        p = doc["placement"]
+        self.assertTrue(p["measured"], p)
+        self.assertEqual((p["frame_width"], p["frame_height"]), (self.W, self.H))
+        got = (p["x"], p["y"], p["width"], p["height"])
+        # the file's box is of the pixels that changed by more than a step; the measured one counts
+        # every pixel the layer touched (an antialiased edge, a faint outline)
+        self.assertTrue(all(abs(g - e) <= tol for g, e in zip(got, box)), (got, box))
+
+    def test_an_image_overlay_reports_the_rectangle_it_wrote(self):
+        doc, out = self.run_tool("overlay.py", "ov_logo.mp4", "--image", self.logo, "--position", "bottom-right", "--margin", "20")
+        self.assertBox(doc, self.changed_box(out, 2, 8), 0)
+        self.assertEqual(doc["placement"]["touches_edge"], [])
+        self.assertNotIn("rendered_placement", doc["unverified"])
+        # a margin of 0 puts the layer on the frame's edge, and the box says so
+        doc, out = self.run_tool("overlay.py", "ov_logo0.mp4", "--image", self.logo, "--position", "bottom-right", "--margin", "0")
+        self.assertBox(doc, self.changed_box(out, 2, 8), 0)
+        self.assertEqual(doc["placement"]["touches_edge"], ["right", "bottom"])
+
+    def test_a_timed_text_overlay_is_measured_while_it_is_on_screen(self):
+        doc, out = self.run_tool("overlay.py", "ov_text.mp4", "--text", "Hello world", "--position", "top-left",
+                                 "--start", "1", "--end", "3", "--fade", "0.5")
+        self.assertBox(doc, self.changed_box(out, 2, 8), 3)  # nothing is drawn at 0.5 s; the box is of the window
+        self.assertEqual(doc["unverified"], [])
+
+    def test_a_caption_reports_the_union_of_its_cues(self):
+        cues = self.dir / "cues.srt"
+        cues.write_text("1\n00:00:00,500 --> 00:00:01,500\nHi\n\n2\n00:00:02,000 --> 00:00:03,500\nA longer second line of words\n", encoding="utf-8")
+        doc, out = self.run_tool("caption.py", "cap_two.mp4", "--srt", cues)
+        first, second = self.changed_box(out, 1, 8), self.changed_box(out, 2.7, 8)
+        x0, y0 = min(first[0], second[0]), min(first[1], second[1])
+        x1, y1 = max(first[0] + first[2], second[0] + second[2]), max(first[1] + first[3], second[1] + second[3])
+        self.assertBox(doc, (x0, y0, x1 - x0, y1 - y0), 3)
+        self.assertEqual(doc["placement"]["samples"], 2)
+        self.assertEqual(doc["unverified"], ["legibility"], "what the words look like is still a look")
+
+    def test_a_caption_that_runs_off_the_frame_touches_its_edges(self):
+        ass = self.dir / "long.ass"
+        ass.write_text("[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\nWrapStyle: 2\n\n[V4+ Styles]\n"
+                       "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                       "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+                       "MarginR, MarginV, Encoding\nStyle: Default,DejaVu Sans,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,"
+                       "100,100,0,0,1,2,0,2,10,10,20,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
+                       "MarginV, Effect, Text\nDialogue: 0,0:00:00.50,0:00:03.00,Default,,0,0,0,,This caption is much too long to fit on one line\n",
+                       encoding="utf-8")
+        doc, out = self.run_tool("caption.py", "cap_long.mp4", "--ass", ass)
+        self.assertBox(doc, self.changed_box(out, 1.5, 8), 3)
+        p = doc["placement"]
+        self.assertEqual((p["x"], p["width"]), (0, self.W))
+        self.assertEqual(p["touches_edge"], ["left", "right"])
+
+    def test_a_graphics_text_layer_reports_where_it_drew(self):
+        doc, out = self.run_tool("graphics.py", "gfx_bug.mp4", "--template", "bug", "--title", "LIVE NOW", "--position", "top-right")
+        self.assertBox(doc, self.changed_box(out, 2, 8), 3)
+        self.assertEqual(doc["unverified"], [])
+        # a template that moves is the union of four instants of its own span: the progress bar ends full width
+        doc, _ = self.run_tool("graphics.py", "gfx_progress.mp4", "--template", "progress")
+        p = doc["placement"]
+        self.assertEqual((p["x"], p["width"], p["samples"]), (0, self.W, 4))
+
+    def test_where_nothing_was_measured_the_property_stays_unverified(self):
+        sys.path.insert(0, str(SCRIPTS))
+        from _common.placement import measure_placement
+        p = measure_placement(["ffmpeg", "-i", "x", "-map", "0:v:0"], {}, {"width": 64, "height": 36}, [0.0])
+        self.assertEqual(p["measured"], False)
+        self.assertIn("reason", p)
+        # the soft-subtitle mode draws nothing: no box, and the table's property is still named
+        cues = self.dir / "mux.srt"
+        cues.write_text("1\n00:00:00,500 --> 00:00:01,500\nHi\n", encoding="utf-8")
+        doc, _ = self.run_tool("caption.py", "cap_mux.mkv", "--srt", cues, "--mode", "mux")
+        self.assertNotIn("placement", doc)
+        self.assertIn("rendered_placement", doc["unverified"])
+        dry = json.loads(script("overlay.py", self.src, "--text", "x", "--dry-run", "--json").stdout)
+        self.assertNotIn("placement", dry)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

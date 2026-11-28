@@ -45,6 +45,7 @@ from _common import (guard_sidecar, refuse_output_is_input, require_filter, aac_
                      EMOJI_ASSET_HINT, text_width_em, wrap_text, WRAP_MODES,
                      SAFE_WIDTH_FRACTION, drawtext_draws_newline_glyph, is_multiline, _DRAWTEXT_PENDING)
 from _common.emit import note, warn
+from _common.placement import measure_placement
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
                            report as alpha_report, source_alpha, source_format, tag_args, video_line)
 from _common.fonts import font_choice, record_font_choice, require_font_file
@@ -89,7 +90,7 @@ def main(force_route: Optional[str] = None) -> int:
                      help="which audio stream of the input to keep, 0-based in file order (probe.py lists them under "
                           "audio_streams) -- matters on a multi-track input (dubbed languages, M&E stems); default 0, "
                           "the first track, same as leaving it unset always did")
-    ap.add_argument("--template", choices=TEMPLATES, required=True)
+    ap.add_argument("--template", choices=TEMPLATES, required=True, help="graphic to draw: " + ", ".join(TEMPLATES))
     ap.add_argument("--brand", help="brand.json for colours, font, safe margin")
     ap.add_argument("--name", help="lower-third: name line")
     ap.add_argument("--title", help="title / chapter / bug / hook text, or lower-third second line")
@@ -108,8 +109,8 @@ def main(force_route: Optional[str] = None) -> int:
                          "(TikTok's description bar and like column, the Reels/Shorts chrome). An explicit --margin wins")
     ap.add_argument("--primary", help="override brand primary colour RRGGBB")
     ap.add_argument("--text-color", help="override text colour RRGGBB")
-    ap.add_argument("--font")
-    ap.add_argument("--font-file")
+    ap.add_argument("--font", help="font family (fontconfig name; default DejaVu Sans, or the --brand file's font)")
+    ap.add_argument("--font-file", help="explicit .ttf/.otf/.ttc path (use this for CJK fonts)")
     ap.add_argument("--lang", help="language code of the text (e.g. ja, zh, ko): the hint that says whether Han-only "
                                    "text is Chinese, Japanese or Korean when a font is picked by script")
     ap.add_argument("--scale", type=float, default=1.0, help="size multiplier (default 1)")
@@ -135,10 +136,10 @@ def main(force_route: Optional[str] = None) -> int:
     emo.add_argument("--emoji-assets", metavar="DIR",
                      help="directory of emoji PNGs named by code point (1f389.png); nothing is ever downloaded")
     emo.add_argument("--emoji-scale", type=float, default=1.0,
-                     help="emoji box as a multiple of the line's font size (default 1.0)")
+                     help="emoji box as a multiple of the line's font size, > 0 (default 1.0)")
     emo.add_argument("--emoji-max", type=int, default=60, help="most emoji overlays one run may build (default 60)")
     ap.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
-    ap.add_argument("--preset", default="medium", choices=X264_PRESETS)
+    ap.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
     add_alpha_args(ap)
     add_common(ap)
     args = ap.parse_args()
@@ -709,7 +710,7 @@ def main(force_route: Optional[str] = None) -> int:
     ass_path = None
     emoji_result = None
     if route == "ass":
-        scale_em = float(args.emoji_scale or 1.0)
+        scale_em = float(args.emoji_scale)
         missing: List[str] = []
         seen: List[str] = []
         for el in elements:
@@ -909,6 +910,11 @@ def main(force_route: Optional[str] = None) -> int:
         extra["emoji"] = emoji_result
     if sliced_atoms:
         extra["broken_inside_word"] = len(sliced_atoms)
+    if not STATE.dry_run:
+        # a template moves and fades, so its box is the union over four instants of its own span
+        # (the hook's is --duration, not the clip's)
+        span = (min(e, s + args.duration) if args.template == "hook" else e) - s
+        extra["placement"] = measure_placement(cmd, meta, r["video"], [s + span * f for f in (0.2, 0.5, 0.8, 0.97)])
     # drawn layers add coverage: with --keep-alpha the written alpha is at or above the source's
     # in every frame; without it, an output that lost a used alpha fails the `alpha` step
     alpha_report(args, alpha_codec, src_alpha, output, extra, composite=True)

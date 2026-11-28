@@ -27,7 +27,6 @@ import re
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from xml.sax.saxutils import escape as _xml_escape
 
 from _common.decision import MissingFpsError, aspect_ratio, frame_size, parse_time
 from _common.emit import warn
@@ -54,6 +53,9 @@ _NOT_EXPORTED = {
 # frame.fit -> the FCPXML adjust-conform type that fills the sequence the same way. blur has no
 # conform of its own: the picture is fitted whole, and its blurred background is not exported.
 _CONFORM = {"pad": "fit", "crop": "fill", "blur": "fit"}
+# a source's transfer -> the FCPXML colorSpace its format states (#731). Anything else is Rec. 709,
+# untagged included (players take untagged SDR as BT.709), as FCP warns on a format with neither
+_FCP_COLOR = {None: "1-1-1 (Rec. 709)", "smpte2084": "9-16-9 (Rec. 2020 PQ)", "arib-std-b67": "9-18-9 (Rec. 2020 HLG)"}
 _AUDIO_NOT_EXPORTED = ("replace", "voice", "denoise", "duck", "duck_amount", "duck_threshold", "duck_attack",
                        "duck_release", "gain", "stereo", "mono", "downmix", "stereo_widen", "effects",
                        "effects_volume", "stems", "music_volume", "fade_in", "fade_out", "music_fade_out",
@@ -189,7 +191,7 @@ def output_timecode_args(meta: Dict[str, Any], first_frame: Optional[float], rat
             # once: 00:00:00:02 at 25 fps plus 0.08 s is 4.8 frames at 30, so frame 5, not 2 + 2
             pos = (Fraction(start_tc_frames(tc, src_rate)) / src_rate
                    + Fraction(first_frame).limit_denominator(1000000)) * out_rate
-            label = _tc_label(round(pos) % day, out_rate, drop)
+            label = _tc_label(math.floor(pos + Fraction(1, 2)) % day, out_rate, drop)
         # below 1 fps no frame count can name a frame: the label is removed, as when the first
         # frame is unknown, rather than divide by a zero-length day
     STATE.expected_timecode = label
@@ -234,8 +236,10 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
     if fit_mode not in _CONFORM:
         raise TimelineError(f"frame.fit {frame.get('fit')!r}: use pad, crop or blur (fit.py's --fit)")
 
+    # A half frame rounds up, floor(x + 1/2), in every count of frames here: velisa/timebase@1 TB-4,
+    # decision.py and FFmpeg's av_rescale all do, and round() took 12.5 to 12 (#638).
     def fr(seconds: float) -> int:
-        return int(round(Fraction(seconds).limit_denominator(1000000) * rate))
+        return math.floor(Fraction(seconds).limit_denominator(1000000) * rate + Fraction(1, 2))
 
     trans = proj.get("transition") or {}
     t_type = str(trans.get("type", "fade")) if len(clips_in) > 1 else "none"
@@ -287,10 +291,10 @@ def build(proj: Dict[str, Any], probes: Dict[str, Dict[str, Any]], rel) -> Dict[
                       "in_seconds": Fraction(start).limit_denominator(1000000), "rate": clip_rate,
                       "tc_start": tc_start, "tc_seconds": Fraction(tc_start) / clip_rate,
                       "drop_frame": _drop_frame(tc.get("drop_frame"), clip_rate),
-                      "length": int(round((src_out - src_in) / speed)),
+                      "length": math.floor(Fraction(src_out - src_in) / Fraction(speed) + Fraction(1, 2)),
                       "media_frames": fr(dur), "has_video": bool(meta.get("video")),
                       "has_audio": bool(meta.get("audio")),
-                      "picture": picture, "fps": clip_fps, "reframed": reframe})
+                      "picture": picture, "fps": clip_fps, "reframed": reframe, "trc": (meta.get("video") or {}).get("color_transfer")})
 
     # Centre each dissolve on the cut: trim d/2 off the outgoing tail and d/2 off the incoming head.
     half_a, half_b = d_frames // 2, d_frames - d_frames // 2
@@ -427,14 +431,14 @@ def to_edl(tl: Dict[str, Any]) -> str:
         point: counted at the clip's own rate from its own start timecode (#414)."""
         own = c.get("rate") or rate
         seconds = c.get("in_seconds", Fraction(c["src_in"]) / rate) + Fraction(seq_frames) / rate
-        return _tc_label(int(round(seconds * own)) + c.get("tc_start", 0), own, c.get("drop_frame", False))
+        return _tc_label(math.floor(seconds * own + Fraction(1, 2)) + c.get("tc_start", 0), own, c.get("drop_frame", False))
 
     for i, c in enumerate(clips):
         n += 1
         chan = "B" if c["has_audio"] and c["has_video"] else ("V" if c["has_video"] else "A")
         rec_in, rec_out = hour + starts[i], hour + ends[i]
         s_in = src_tc(c, 0)
-        s_out = src_tc(c, int(round((ends[i] - starts[i]) * c["speed"])))
+        s_out = src_tc(c, math.floor((ends[i] - starts[i]) * Fraction(c["speed"]) + Fraction(1, 2)))
         if i > 0 and d:
             lines.append(f"{n:03d}  AX       {chan:<5} C        {prev_src_end} {prev_src_end} "
                          f"{_tc(rec_in, fps_int)} {_tc(rec_in, fps_int)}")
@@ -498,18 +502,21 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
     of the first clip, chapters as chapter-markers. Speed is a linear timeMap on the clip. The
     sequence has its own format (r1); each video asset has its source's, and a clip of another
     aspect states its spatial conform (adjust-conform) for frame.fit."""
+    from xml.sax.saxutils import escape as _xml_escape  # a heavy import chain: only an FCPXML write pays for it
     rate = tl["rate"]
     q = lambda s: _xml_escape(_xml_text(s), {'"': "&quot;"})  # noqa: E731
     fd = _t(1, rate)
     res: List[str] = []
-    ids: Dict[Any, str] = {}  # a format's (width, height, frameDuration) or an asset's path -> its id
+    ids: Dict[Any, str] = {}  # a format's (width, height, frameDuration, colorSpace) or an asset's path -> its id
 
-    def fmt(width: int, height: int, frame_duration: str) -> str:
-        key = (width, height, frame_duration)
+    def fmt(width: int, height: int, frame_duration: str, color: str = _FCP_COLOR[None]) -> str:
+        key = (width, height, frame_duration, color)  # an HDR source of the frame's size has its own
         if key not in ids:
             ids[key] = f"r{len(ids) + 1}"
-            res.append(f'    <format id="{ids[key]}" name="FFVideoFormat{height}p" frameDuration="{frame_duration}" '
-                       f'width="{width}" height="{height}"/>')
+            # No name: Final Cut Pro's names carry the rate (FFVideoFormat1080p30), and one without it
+            # (FFVideoFormat1080p) is "an unexpected value" on import (#731). FCP 13 writes a format
+            # it has no name for as size, frameDuration and colorSpace, and that imports cleanly.
+            res.append(f'    <format id="{ids[key]}" frameDuration="{frame_duration}" width="{width}" height="{height}" colorSpace="{color}"/>')
         return ids[key]
 
     seq_fmt = fmt(tl["width"], tl["height"], fd)  # r1: the sequence's frame
@@ -519,7 +526,7 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
         # file under a 1080x1920 frame claimed to be 1080x1920, and its conform had nothing to do.
         if not (c["has_video"] and c["picture"]):
             return seq_fmt
-        return fmt(c["picture"][0], c["picture"][1], _t(1, exact_rate(float(c["fps"]))) if c["fps"] else fd)
+        return fmt(c["picture"][0], c["picture"][1], _t(1, exact_rate(float(c["fps"]))) if c["fps"] else fd, _FCP_COLOR.get(c.get("trc"), _FCP_COLOR[None]))
 
     def asset(path: str, name: str, frames: int, has_video: bool, has_audio: bool, format_id: str = "",
               start: Fraction = Fraction(0)) -> str:
@@ -544,14 +551,14 @@ def to_fcpxml(tl: Dict[str, Any]) -> str:
         if i > 0 and d:
             spine.append(f'        <transition name="Cross Dissolve" offset="{_t(c["record_in"] - c["trim_head"], rate)}" '
                          f'duration="{_t(d, rate)}"/>')
-        src_start = c["src_in"] + int(round(c["trim_head"] * c["speed"]))
+        src_start = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
         inner: List[str] = []
         if abs(c["speed"] - 1.0) > 1e-6:
             # timeMap maps clip-local time to source time; two linear points give a constant speed
             inner.append("          <timeMap>")
             inner.append(f'            <timept time="0s" value="{_ts(base + Fraction(src_start) / rate)}" interp="linear"/>')
             inner.append(f'            <timept time="{_t(c["visible"], rate)}" '
-                         f'value="{_ts(base + Fraction(src_start + int(round(c["visible"] * c["speed"]))) / rate)}" interp="linear"/>')
+                         f'value="{_ts(base + Fraction(src_start + math.floor(c["visible"] * Fraction(c["speed"]) + Fraction(1, 2))) / rate)}" interp="linear"/>')
             inner.append("          </timeMap>")
             start_attr = "0s"
         else:
@@ -608,7 +615,7 @@ def to_otio(tl: Dict[str, Any]) -> str:
                           "transition_type": "SMPTE_Dissolve",
                           # OTIO: in_offset is the part before the cut, out_offset the part after
                           "in_offset": _rt(c["trim_head"], rate), "out_offset": _rt(tl["clips"][i - 1]["trim_tail"], rate)})
-        src_start = c["src_in"] + int(round(c["trim_head"] * c["speed"]))
+        src_start = c["src_in"] + math.floor(c["trim_head"] * Fraction(c["speed"]) + Fraction(1, 2))
         # the media's range starts at its start timecode (#414), in timeline frames
         base = c.get("tc_seconds", Fraction(0)) * rate
         clip = {"OTIO_SCHEMA": "Clip.2", "name": c["name"], "metadata": {}, "enabled": True,

@@ -277,6 +277,26 @@ class AnalysisTests(MediaFixtures):
         again = json.loads(script("sync.py", ref, out, "--json").stdout)
         self.assertAlmostEqual(again["offset_seconds"], 0.0, delta=0.01, msg=again)
 
+    def test_a_late_sound_on_mpeg_ts_keeps_its_place_on_the_files_clock(self):
+        """#787: a sound-only decode of an MPEG-TS or MPEG-PS counted from the sound's first sample,
+        because the demuxer rewrote the timestamps to start at the earliest stream it read. The same
+        take remuxed to .ts measured its beep 0.28 s early and silencedetect reported every silence
+        that far off; with -copyts and the shift both read the file's clock, as the MP4 does."""
+        mp4 = make_tones_take(OUT / "ts_clock.mp4", start=0.0, audio_late=0.3, dur=3)
+        ts = OUT / "ts_clock.ts"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", mp4, "-c", "copy", "-f", "mpegts", ts)
+        self.assertGreater(probe(str(ts))["start_time"], 0.5, "the fixture's TS starts late")
+
+        def first_loud(path):
+            pcm = content_probe.decode_pcm_mono(path, 8000)
+            return next(i for i, v in enumerate(pcm) if abs(v) > 0.05) / 8000
+
+        def silences(path):
+            return [(round(a, 2), round(b, 2)) for a, b in content_probe.detect_silences(path, -40.0, 0.2)]
+
+        self.assertAlmostEqual(first_loud(str(ts)), first_loud(str(mp4)), delta=0.01)
+        self.assertEqual(silences(str(ts)), silences(str(mp4)))
+
     def test_sync_replace_audio_stream_copy_writes_faststart_mp4(self):
         """Same shape as #275/#277: --replace-audio stream-copies the reference's video with
         -c:v copy while only the audio is rebuilt, and must write -movflags +faststart on the
@@ -907,6 +927,252 @@ class AnalysisTests(MediaFixtures):
         code, doc, row = check(OUT / "scope_not_written_yet.mp4", "--expect-changed", "none", "--dry-run")
         self.assertEqual((code, row), (0, None), doc)
 
+    def test_check_change_grid_finds_a_logo_smaller_than_a_tile_442(self):
+        """#442: --change-grid 64 (30 px tiles at 1080p) or 96 (30 px at 2880x1620) finds a 24x24 logo
+        that the default 32x18 grid dilutes under its floor, places it to the finer tile, and uses that
+        grid's own floor; the grid is in the row and the document, and a value outside the
+        surveyed ones, a grid without --expect-changed and tiles too small to have a floor are refused."""
+        x264 = ["-c:v", "libx264", "-crf", "18", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-an"]
+        src = "color=c=gray:size=1920x1080:rate=10,noise=alls=10:allf=u"
+        logo = ("drawbox=x=1083:y=543:w=24:h=24:color=white:t=fill:enable='between(t,0.5,1.5)',"
+                "drawbox=x=1089:y=549:w=12:h=12:color=0x2050c0:t=fill:enable='between(t,0.5,1.5)'")
+        old, new, small = (OUT / n for n in ("grid_old.mp4", "grid_new.mp4", "grid_small.mp4"))
+        big_old, big_new = OUT / "grid_old_2880.mp4", OUT / "grid_new_2880.mp4"
+        lavfi = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]
+        sh(*lavfi, src, "-t", "2", *x264, old)
+        sh(*lavfi, src + "," + logo, "-t", "2", *x264, new)
+        big = src.replace("1920x1080", "2880x1620")  # 96 tiles of 30 px; the logo sits in the same 30 px tile
+        sh(*lavfi, big, "-t", "2", *x264, big_old)
+        sh(*lavfi, big + "," + logo, "-t", "2", *x264, big_new)
+
+        def check(path, ref, *extra):
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "check.py"), str(path), "--platform", "custom", "--no-loudness",
+                                   "--json", "--compare", str(ref), *extra], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            doc = json.loads(proc.stdout)
+            return doc, {r["check"]: r for r in doc.get("checks", [])}.get("change_scope")
+
+        doc, row = check(new, old, "--expect-changed", "none")
+        self.assertEqual(row["status"], "PASS", row)  # the default grid misses it: 16 % of a 60x60 tile
+        self.assertEqual((doc["change_scope"]["tile"], doc["change_scope"]["floor"]), ([32, 18], 24))
+        self.assertIn("on 32x18 tiles", row["value"])
+        for grid, tile, (new_, old_) in ((64, 30, (new, old)), (96, 30, (big_new, big_old))):
+            with self.subTest(grid=grid):
+                doc, row = check(new_, old_, "--expect-changed", "none", "--change-grid", str(grid))
+                self.assertEqual(row["status"], "FAIL", row)
+                scope = doc["change_scope"]
+                self.assertEqual((scope["tile"], scope["floor"]), ([grid, grid * 9 // 16], content_probe.CHANGE_FLOORS[grid]))
+                self.assertIn(f"on {grid}x{grid * 9 // 16} tiles", row["value"])
+                # placed to the finer tile: one 30 px tile (the logo is 24 px)
+                (seen,) = scope["observed"]
+                self.assertEqual((seen["start"], seen["frames"], seen["rect"][:3]), (0.5, 11, [1080, 540, tile]), seen)
+                doc, row = check(new_, old_, "--expect-changed", "0.5-1.5@1080,540,30,30", "--change-grid", str(grid))
+                self.assertEqual(row["status"], "PASS", row)
+        # an explicit floor still wins over the grid's
+        self.assertEqual(check(new, old, "--expect-changed", "none", "--change-grid", "64", "--change-floor", "200")[1]["status"], "PASS")
+        # a finer grid needs 30 px tiles: 96 needs 2880 px across, so a 1080p or a 960x540 picture is refused
+        sh(*lavfi, "testsrc2=size=960x540:rate=10", "-t", "1", *x264, small)
+        for path, px in ((small, "10 px"), (new, "20 px")):
+            doc, _ = check(path, path, "--expect-changed", "none", "--change-grid", "96")
+            self.assertEqual(doc["error"]["kind"], "input", doc)
+            self.assertIn(px, doc["error"]["message"])
+        for bad, say in ((["--expect-changed", "none", "--change-grid", "48"], "32, 64, 96"),
+                         (["--expect-changed", "none", "--change-grid", "0"], "32, 64, 96"),
+                         (["--change-grid", "64"], "need --expect-changed"),
+                         (["--change-floor", "30"], "need --expect-changed")):
+            for dry in ([], ["--dry-run"]):
+                doc, _ = check(new, old, *bad, *dry)
+                self.assertEqual(doc["error"]["kind"], "input", (bad, dry, doc))
+                self.assertIn(say, doc["error"]["message"], bad)
+
+    def test_check_change_floor_holds_for_every_available_encoder_442(self):
+        """#442's floor survey, pinned: an untouched clip and the same clip with a 60x60 logo, both
+        encoded with one encoder at a common setting, compare as "changed only where the logo is"
+        on every grid the picture is large enough for, for each encoder this build has (the
+        survey's software encoders; hardware ones cannot be measured here). The logo is found;
+        nothing else is."""
+        encoders = sh("ffmpeg", "-hide_banner", "-encoders").stdout
+        settings = {
+            "libx264": ["-c:v", "libx264", "-crf", "23", "-preset", "medium"],
+            "libx265": ["-c:v", "libx265", "-crf", "28", "-preset", "fast", "-x265-params", "log-level=error"],
+            "libsvtav1": ["-c:v", "libsvtav1", "-crf", "35", "-preset", "10", "-svtav1-params", "svt-log-level=0"],
+            "libaom-av1": ["-c:v", "libaom-av1", "-crf", "35", "-usage", "realtime", "-cpu-used", "8", "-row-mt", "1"],
+            "libvpx-vp9": ["-c:v", "libvpx-vp9", "-crf", "33", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "8"],
+            "prores": ["-c:v", "prores", "-profile:v", "0"],
+        }
+        # 30 px tiles, the smallest a finer grid is allowed, are the worst case of each grid: 64 at 1080p, 96 at 2880x1620
+        cases = {(1280, 720): (32,), (1920, 1080): (64,), (2880, 1620): (96,)}
+        tried = []
+        for name, args in settings.items():
+            if not re.search(rf"^ V\S* {re.escape(name)} ", encoders, re.M):
+                continue
+            tried.append(name)
+            for (w, h), grids in cases.items():
+                x, y, s = w * 63 // 100, h * 57 // 100, h // 18  # a 60x60 logo at 1080p, off the tile grid
+                src = f"testsrc2=size={w}x{h}:rate=24"
+                logo = (f"drawbox=x={x}:y={y}:w={s}:h={s}:color=white:t=fill:enable='between(n,8,15)',"
+                        f"drawbox=x={x + s // 4}:y={y + s // 4}:w={s // 2}:h={s // 2}:color=0x2050c0:t=fill:enable='between(n,8,15)'")
+                ext = ".mov" if name == "prores" else ".mkv"
+                old, new = OUT / f"floor_{name}_{h}_old{ext}", OUT / f"floor_{name}_{h}_new{ext}"
+                for path, graph in ((old, src), (new, src + "," + logo)):
+                    sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", graph, "-frames:v", "24", *args, path)
+                for grid in grids:
+                    with self.subTest(encoder=name, size=h, grid=grid):
+                        proc = subprocess.run([sys.executable, str(SCRIPTS / "check.py"), str(new), "--platform", "custom", "--no-loudness",
+                                               "--json", "--compare", str(old), "--expect-changed", f"0.33-0.67@{x},{y},{s},{s}",
+                                               "--change-grid", str(grid)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                        doc = json.loads(proc.stdout)
+                        row = {r["check"]: r for r in doc["checks"]}["change_scope"]
+                        self.assertEqual(row["status"], "PASS", {"row": row, "change_scope": doc["change_scope"]})  # the peaks, to set a floor from
+                        self.assertEqual(doc["change_scope"]["undeclared"], [])
+                        self.assertTrue(doc["change_scope"]["observed"], doc["change_scope"])
+        if not tried:
+            self.skipTest("this build has none of the surveyed encoders")
+
+    def test_check_expect_audio_changed_finds_the_edited_windows_and_not_a_re_encode(self):
+        """#442 phase 2: --compare --expect-audio-changed SPAN|none. A gain change in 2-3 s and a
+        word-length segment replaced at 2.0-2.5 s are found at their own times (the windows are
+        0.1 s); an untouched copy re-encoded with AAC is not a change; a comparison that cannot
+        be made is a FAIL, never a pass."""
+        lavfi = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"]
+        aac = lambda rate: ["-ac", "2", "-c:a", "aac", "-b:a", rate]
+        # pink noise is the hardest source for a codec: AAC keeps little of its waveform
+        noise = "anoisesrc=d=6:c=pink:r=48000:a=0.3:seed=%d"
+        tone = "sine=f=440:d=6:sample_rate=48000"
+        names = ("aud_tone", "aud_tone_gain", "aud_noise", "aud_noise_word", "aud_noise_copy", "aud_short", "aud_silent_video")
+        tone_old, tone_gain, noise_old, noise_word, noise_copy, short, mute = (OUT / (n + ".m4a") for n in names)
+        sh(*lavfi, tone, *aac("128k"), tone_old)
+        sh(*lavfi, tone, "-af", "volume=enable='between(t,2,3)':volume=6dB", *aac("128k"), tone_gain)
+        sh(*lavfi, noise % 1, *aac("128k"), noise_old)
+        sh(*lavfi, noise % 1, "-f", "lavfi", "-i", noise % 2, "-filter_complex",
+           "[0]asplit[x][y];[x]atrim=0:2,asetpts=PTS-STARTPTS[a];[1]atrim=2:2.5,asetpts=PTS-STARTPTS[b];[y]atrim=2.5:6,asetpts=PTS-STARTPTS[c];[a][b][c]concat=n=3:v=0:a=1",
+           *aac("128k"), noise_word)
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", noise_old, "-c:a", "aac", "-b:a", "64k", noise_copy)
+        sh(*lavfi, tone, "-t", "4", *aac("128k"), short)
+        sh(*lavfi, "testsrc2=size=160x90:rate=10", "-t", "6", "-c:v", "libx264", "-an", OUT / "aud_mute.mp4")
+
+        def check(path, ref, *extra):
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "check.py"), str(path), "--platform", "custom", "--no-loudness",
+                                   "--json", "--compare", str(ref), *extra], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            doc = json.loads(proc.stdout)
+            return proc.returncode, doc, {r["check"]: r for r in doc.get("checks", [])}.get("audio_change_scope")
+
+        code, doc, row = check(tone_gain, tone_old, "--expect-audio-changed", "2-3")
+        self.assertEqual((code, row["status"]), (0, "PASS"), row)
+        seen = doc["audio_change_scope"]["observed"]
+        self.assertEqual([(o["start"], o["end"], o["windows"]) for o in seen], [(2.0, 3.0, 10)], seen)
+        self.assertEqual(doc["audio_change_scope"]["undeclared"], [])
+        self.assertLess(doc["audio_change_scope"]["quiet_peak"], doc["audio_change_scope"]["floor"]["relative_db"])
+        # declared somewhere else it is a FAIL at the edit's own time, and the declared span says nothing changed
+        code, doc, row = check(tone_gain, tone_old, "--expect-audio-changed", "4-5")
+        self.assertEqual((code, row["status"]), (1, "FAIL"), row)
+        self.assertIn("changed 2.00-3.00 (10 windows of 0.1 s): not declared", row["value"])
+        self.assertIn("declared 4.00-5.00 but nothing changed there", row["value"])
+        self.assertEqual(check(tone_gain, tone_old, "--expect-audio-changed", "none")[2]["status"], "FAIL")
+        # a span that is too short for the edit leaves its remainder undeclared
+        code, doc, row = check(tone_gain, tone_old, "--expect-audio-changed", "2-2.5")
+        self.assertEqual([(u["start"], u["end"]) for u in doc["audio_change_scope"]["undeclared"]], [(2.6, 3.0)])
+        # a word replaced by other sound of the same loudness
+        code, doc, row = check(noise_word, noise_old, "--expect-audio-changed", "2-2.5")
+        self.assertEqual((code, row["status"]), (0, "PASS"), row)
+        self.assertEqual([(o["start"], o["end"]) for o in doc["audio_change_scope"]["observed"]], [(2.0, 2.5)])
+        # the floor: a re-encode at half the bitrate of pink noise is not a change
+        code, doc, row = check(noise_copy, noise_old, "--expect-audio-changed", "none")
+        self.assertEqual((code, row["status"]), (0, "PASS"), row)
+        self.assertEqual(doc["audio_change_scope"]["observed"], [])
+        self.assertLess(doc["audio_change_scope"]["quiet_peak"], doc["audio_change_scope"]["floor"]["relative_db"])
+        # a lossless master against its AAC delivery: no change, said as "not encoded alike"
+        master = OUT / "aud_noise_master.wav"
+        sh(*lavfi, noise % 1, "-ac", "2", master)
+        code, doc, row = check(noise_old, master, "--expect-audio-changed", "none")
+        self.assertEqual((code, row["status"]), (0, "WARN"), row)
+        self.assertEqual(doc["audio_change_scope"]["undeclared"], [])
+        self.assertTrue(any("not encoded alike (codec aac against pcm_s16le)" in n for n in doc["notes"]), doc.get("notes"))
+
+        # a comparison that cannot be made is a FAIL
+        for path, ref, why in ((short, tone_old, "4.0 s against the reference's 6.0 s"), (OUT / "aud_mute.mp4", tone_old, "one of the files has no sound")):
+            code, doc, row = check(path, ref, "--expect-audio-changed", "none")
+            self.assertEqual((code, row["status"]), (1, "FAIL"), row)
+            self.assertIn("not compared: " + why, row["value"])
+            self.assertNotIn("audio_change_scope", doc)
+        rows = []
+        with unittest.mock.patch.object(check_module, "audio_change_windows", return_value=None):
+            args = types.SimpleNamespace(input=str(tone_gain), compare=str(tone_old))
+            meta = check_module.probe(str(tone_gain))
+            out = check_module.audio_change_row(args, [], meta, meta["audio"], lambda *a, **k: rows.append(a))
+        self.assertEqual((out, rows[0][:2]), ({}, ("audio_change_scope", "FAIL")))
+        self.assertIn("the comparison pass failed", rows[0][2])
+
+        for bad, say in ((["--expect-audio-changed", "2-3", "--expect-audio-changed", "none"], "cannot be combined"),
+                         (["--expect-audio-changed", "3-2"], "ends at or after its start"),
+                         (["--expect-audio-changed", "2"], "START-END"),
+                         (["--expect-audio-changed", "2-3@0,0,10,10"], "only --expect-changed takes a rectangle")):
+            code, doc, row = check(tone_gain, tone_old, *bad)
+            self.assertEqual((code, doc["error"]["kind"]), (1, "input"), (bad, doc))
+            self.assertIn(say, doc["error"]["message"], bad)
+        proc = subprocess.run([sys.executable, str(SCRIPTS / "check.py"), str(tone_gain), "--platform", "custom", "--no-loudness",
+                               "--json", "--expect-audio-changed", "2-3"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertIn("needs --compare", json.loads(proc.stdout)["error"]["message"])
+        code, doc, row = check(OUT / "aud_not_written_yet.m4a", tone_old, "--expect-audio-changed", "none", "--dry-run")
+        self.assertEqual((code, row), (0, None), doc)
+
+    def test_check_expect_removed_pairs_a_cut_with_the_reference_minus_its_spans(self):
+        """#442 phase 3: --expect-removed START-END (the reference's time) takes the cut spans out of
+        the reference before the picture and the sound are paired, so a cut is graded like a
+        same-length edit. A span that does not match the cut is a FAIL: as "not compared" when the
+        lengths disagree, and as an undeclared change when they agree but the wrong part went."""
+        src, cut, wrong = OUT / "rm_src.mkv", OUT / "rm_cut.mkv", OUT / "rm_wrong.mkv"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25",
+           "-f", "lavfi", "-i", "anoisesrc=c=pink:r=48000:a=0.3:seed=3", "-t", "6", "-ac", "2", "-c:v", "ffv1", "-c:a", "flac", src)
+
+        def remove(out, *spans):
+            # whole seconds, so the picture's frames and the sound's samples go at the same instants
+            drop = "+".join(f"gte(t,{a})*lt(t,{b})" for a, b in spans)
+            edges = [0] + [t for span in spans for t in span] + [6]
+            keep = list(zip(edges[::2], edges[1::2]))
+            parts = "".join(f"[s{i}]atrim={a}:{b},asetpts=PTS-STARTPTS[k{i}];" for i, (a, b) in enumerate(keep))
+            graph = (f"[0:v]select='not({drop})',setpts=N/25/TB[v];[0:a]asplit={len(keep)}" + "".join(f"[s{i}]" for i in range(len(keep)))
+                     + ";" + parts + "".join(f"[k{i}]" for i in range(len(keep))) + f"concat=n={len(keep)}:v=0:a=1[a]")
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", src, "-filter_complex", graph, "-map", "[v]", "-map", "[a]",
+               "-c:v", "ffv1", "-c:a", "flac", out)
+        remove(cut, (1, 2), (4, 5))
+        remove(wrong, (2, 3), (4, 5))
+
+        def check(path, *extra):
+            proc = subprocess.run([sys.executable, str(SCRIPTS / "check.py"), str(path), "--platform", "custom", "--no-loudness",
+                                   "--json", "--compare", str(src), *extra], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            doc = json.loads(proc.stdout)
+            rows = {r["check"]: r for r in doc.get("checks", [])}
+            return proc.returncode, doc, rows.get("change_scope"), rows.get("audio_change_scope")
+
+        both = ("--expect-changed", "none", "--expect-audio-changed", "none")
+        code, doc, pic, snd = check(cut, "--expect-removed", "4-5", "--expect-removed", "1-2", *both)
+        self.assertEqual((code, pic["status"], snd["status"]), (0, "PASS", "PASS"), (pic, snd))
+        self.assertEqual(doc["change_scope"]["removed"], [{"start": 1.0, "end": 2.0}, {"start": 4.0, "end": 5.0}])
+        self.assertEqual(doc["audio_change_scope"]["removed"], doc["change_scope"]["removed"])
+        self.assertEqual((doc["change_scope"]["frames"], doc["audio_change_scope"]["windows"]), (100, 40))
+        # without the declaration the lengths differ, and the fix names the flag
+        code, doc, pic, snd = check(cut, *both)
+        self.assertEqual((code, pic["status"], snd["status"]), (1, "FAIL", "FAIL"))
+        self.assertIn("not compared: 100 frames against the reference's 150", pic["value"])
+        self.assertIn("--expect-removed", pic["fix"])
+        # the right length but the wrong part cut: the picture after the first join differs
+        code, doc, pic, snd = check(wrong, "--expect-removed", "1-2", "--expect-removed", "4-5", *both)
+        self.assertEqual((code, pic["status"], snd["status"]), (1, "FAIL", "FAIL"), (pic, snd))
+        self.assertEqual([(u["start"], u["end"]) for u in doc["change_scope"]["undeclared"]], [(1.0, 2.0)])
+        self.assertEqual([(u["start"], u["end"]) for u in doc["audio_change_scope"]["undeclared"]], [(1.0, 2.0)])
+        code, doc, pic, snd = check(cut, "--expect-removed", "1-2.5", *both)
+        self.assertIn("not compared: 100 frames against the reference's 112 left after --expect-removed", pic["value"])
+        self.assertIn("(4.500 s left after --expect-removed)", snd["value"])
+
+        for bad, say in ((["--expect-removed", "1-2"], "needs --expect-changed or --expect-audio-changed"),
+                         (["--expect-removed", "none", *both], "leave it out when nothing was cut"),
+                         (["--expect-removed", "1-3", "--expect-removed", "2-4", *both], "overlap"),
+                         (["--expect-removed", "2-2", *both], "ends after its start"),
+                         (["--expect-removed", "1-2@0,0,8,8", *both], "only --expect-changed takes a rectangle")):
+            code, doc, pic, snd = check(cut, *bad)
+            self.assertEqual((code, doc["error"]["kind"]), (1, "input"), (bad, doc))
+            self.assertIn(say, doc["error"]["message"], bad)
+
     def test_change_scope_is_closed_at_both_ends_and_holds_the_rest_of_a_rectangle_frame(self):
         """#439: the pure grading step. A declared span covers every frame whose own interval
         touches it; with a rectangle, tiles it does not touch are still held to "unchanged"."""
@@ -985,6 +1251,27 @@ class AnalysisTests(MediaFixtures):
         self.assertEqual(self._rows(room, "--content")["dropouts"]["status"], "PASS")
         self.assertEqual(self._rows(edges, "--content")["dropouts"]["status"], "PASS")
         self.assertEqual(self._rows(short, "--content")["dropouts"]["status"], "PASS")
+
+    def test_check_content_frame_timing_finds_dropped_and_repeated_frames_574(self):
+        """#574: --content grades the frame times against the file's own median step. Five frames
+        dropped at 1.2 s are one gap of 5, also in an MP4 whose stated average rate the gap has
+        already lowered (95/4); a repeated time is a FAIL; an even file and a one-frame file PASS."""
+        def clip(name, *vf):
+            path = OUT / name
+            sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=25", "-t", "4",
+               *vf, "-fps_mode", "passthrough", "-c:v", "libx264", path)
+            return path
+        drop = "select='not(between(n,30,34))'"
+        cases = ((clip("timing_even.mp4"), "PASS", "0 missing in 0 gaps (100 frames, usual step 40.0 ms)"),
+                 (clip("timing_drop.mp4", "-vf", drop), "WARN", "5 missing in 1 gap: 1.16s (5 missing) (95 frames, usual step 40.0 ms)"),
+                 (clip("timing_drop.mkv", "-vf", drop), "WARN", "5 missing in 1 gap: 1.16s (5 missing)"),
+                 (clip("timing_repeat.mkv", "-vf", "setpts='if(eq(N,50),PREV_OUTPTS,PTS)'"), "FAIL", "1 repeated, 1 missing in 1 gap: 1.96s (repeated)"),
+                 (clip("timing_one.mp4", "-frames:v", "1"), "PASS", "1 frame: no step to compare"))
+        for path, status, value in cases:
+            r = self._rows(path, "--content", "--no-loudness")["frame timing"]
+            self.assertEqual(r["status"], status, (path.name, r))
+            self.assertTrue(r["value"].startswith(value), (path.name, r))
+        self.assertNotIn("frame timing", self._rows(cases[0][0], "--no-loudness"))
 
     def test_check_colour_row_reads_the_matrix_tag(self):
         """#325: the colour row decided "untagged" from primaries and transfer only, so a file whose
@@ -2637,7 +2924,8 @@ class GeometryAuditAnalysisTests(unittest.TestCase):
     def test_look_shows_a_non_square_pixel_source_at_its_display_aspect(self):
         out = OUT / "g411a_sar_at.png"
         script("look.py", self.sar, "--at", "1", "--no-timecode", "-o", out)
-        self.assertEqual(png_size(out), (1280, 720))
+        # the displayed picture's own 320x180: squared, and not enlarged to --width's 1280
+        self.assertEqual(png_size(out), (320, 180))
 
     def test_scenes_sheet_picks_each_scene_start_by_time_on_vfr(self):
         doc = json.loads(script("scenes.py", self.vfr, "--sheet", OUT / "g411a_vfr_sheet.png", "--no-timecode",
@@ -2707,6 +2995,170 @@ class NotMeasuredAnalysisTests(unittest.TestCase):
         levels = json.loads(script("probe.py", sdr, "--analyze").stdout)["levels"]
         self.assertIs(levels["looks_like_log"], False)
         self.assertNotIn("reason", levels)
+
+
+class PacingTests(unittest.TestCase):
+    """Run the public CLI with measured picture timestamps and original PCM."""
+
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.folder.cleanup)
+        cls.root = Path(cls.folder.name)
+
+    def media(self, name, rate="30", kind="talk", vfr=False):
+        path = self.root/(name+".mkv")
+        if path.exists():
+            return path
+        # A repeatable quiet 1 kHz bed; DC ramp is inaudible to the speech band, but an
+        # abrupt jump between two points on it clicks on the unfiltered original sound.
+        gap = "0.0008*sin(2*PI*1000*t)"
+        if kind == "ramp":
+            gap += "+0.3*(t-1.5)"
+        expr = f"if(between(t,0.8,2.2),{gap},0.16*sin(2*PI*440*t))"
+        if kind == "edges":
+            expr = f"if(between(t,0.3,2.7),{expr},0)"
+        if kind == "bed":
+            expr = "0.15*sin(2*PI*440*t)"
+        args = ["ffmpeg", "-v", "error", "-nostdin", "-f", "lavfi", "-i",
+                f"testsrc2=size=48x32:rate={rate}:duration=3", "-f", "lavfi", "-i",
+                f"aevalsrc='{expr}':s=48000:d={3.003 if rate != '30' else 3}"]
+        if vfr:
+            args += ["-vf", "select='not(eq(mod(n,4),1))'", "-fps_mode", "vfr"]
+        subprocess.run([*args, "-c:v", "ffv1", "-c:a", "pcm_s24le", str(path)], check=True)
+        return path
+
+    def call(self, tool, *argv, ok=True):
+        result = subprocess.run([sys.executable, str(SCRIPTS/(tool+".py")), *map(str,argv), "--json"],
+                                capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode == 0, ok, (result.stdout, result.stderr))
+        return json.loads(result.stdout)
+
+    def test_profile_references_floor_and_bgm_confidence(self):
+        a, b = self.media("floor"), self.media("constant", kind="bed")
+        output = self.root/"measured.json"
+        r = self.call("silence", a, "--extract-profile", "--references", b, "-o", output)
+        profile = json.loads(output.read_text())
+        self.assertEqual(r["profile"], profile)
+        self.assertEqual(profile["contract"], "pacing-profile@1")
+        meta = profile["probe_meta"]
+        self.assertEqual((meta["analysis_count"], meta["confidence"], meta["bgm_suspected"]), (2,"low",True))
+        self.assertTrue(meta["warnings"])
+        floors = sorted(row["measurements"]["noise_floor_db"] for row in meta["samples"])
+        self.assertAlmostEqual(meta["between_files"]["noise_floor_db"]["median"], sum(floors)/2)
+        self.assertAlmostEqual(meta["between_files"]["noise_floor_db"]["p95"], floors[0]*.05+floors[1]*.95)
+        self.assertTrue(meta["samples"][1]["bgm_reasons"])
+        self.assertAlmostEqual(meta["samples"][0]["measurements"]["noise_floor_db"], -65, delta=2)
+        self.assertGreater(meta["samples"][0]["interior_pauses"]["median"], 1300)
+        self.assertEqual(len(meta["between_files"]["noise_floor_db"]["range"]), 2)
+        self.assertTrue(profile["loudness"]["target_lufs"] < 0)
+        self.assertGreater(profile["video_rhythm"]["median_shot_ms"], 0)
+        self.call("silence", a, "--profile", output, "--dry-run")
+
+    def test_mp4_delivery_with_zero_and_shifted_source_clocks(self):
+        source = self.media("mp4-clock", "30000/1001")
+        normal = self.root/"normal.mp4"
+        shifted = self.root/"shifted.mp4"
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-c:v", "libx264", "-c:a", "aac", str(normal)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(normal), "-c", "copy", "-output_ts_offset", "5", str(shifted)], check=True)
+        for path in (normal, shifted):
+            output = self.root/("delivered-"+path.name)
+            self.call("silence", path, "--profile", "youtube-talk", "-o", output)
+            gate = self.call("verify", output, "--source", path, "--profile", "youtube-talk")
+            self.assertTrue(gate["checks"]["delivery_audio_content"])
+            self.assertTrue(gate["checks"]["delivery_picture_content"])
+            self.assertTrue(gate["checks"]["delivery_sync"])
+
+    def test_cfr_vfr_protection_and_independent_wrong_master(self):
+        for rate,vfr in [("30",False), ("30000/1001",True)]:
+            with self.subTest(rate=rate):
+                stem = "vfr" if vfr else "cfr"
+                source = self.media(stem, rate, vfr=vfr)
+                protected = self.root/(stem+"-protect.json")
+                protected.write_text('[{"start_ms":1300,"end_ms":1500,"reason":"emphasis"}]')
+                output = self.root/(stem+"-master.mkv")
+                options = ["--profile", "youtube-talk", "--protect-ranges", protected]
+                planned = self.call("silence", source, *options, "-o", output, "--dry-run")
+                self.assertFalse(output.exists())
+                report = self.call("silence", source, *options, "-o", output)
+                plan = report["cut_plan"]
+                self.assertEqual(plan, planned["cut_plan"])
+                self.assertEqual(plan["cut_count"], 2)
+                self.assertTrue(plan["long_pause_candidates"])
+                gate = self.call("verify", output, "--source", source, *options)
+                self.assertTrue(all(gate["checks"].values()))
+                # Simulate a writer that ignores the plan. A clean receipt or the same
+                # profile supplied to both processes must never certify this original.
+                gate = self.call("verify", source, "--source", source, *options, ok=False)
+                self.assertFalse(gate["checks"]["kept_content"])
+                self.assertFalse(gate["checks"]["residual"])
+
+    def test_nonzero_splice_fails_without_fade_and_passes_with_it(self):
+        from _common.pacing import preset
+        source = self.media("ramp", kind="ramp")
+        for mode in ("none", "micro_fade"):
+            with self.subTest(mode=mode):
+                data = preset("youtube-talk")
+                data["silence_detection"]["noise_floor_db"] = -60
+                data["audio_seam"]["seam_mode"] = mode
+                profile, output = self.root/(mode+".json"), self.root/(mode+".mkv")
+                profile.write_text(json.dumps(data))
+                gate = self.call("silence", source, "--profile", profile, "-o", output, ok=mode=="micro_fade")
+                if mode == "micro_fade":
+                    self.assertTrue(gate["verified"])
+                    gate = self.call("verify", output, "--source", source, "--profile", profile)
+                else:
+                    self.assertFalse(output.exists())
+                    self.assertEqual(gate["status"], "failed")
+                self.assertEqual(gate["checks"]["clicks"], mode=="micro_fade")
+                self.assertEqual(len(gate["boundary_sample_deltas"]), 1)
+
+    def test_saved_plan_replay_rejects_a_changed_review_map_before_publication(self):
+        source = self.media("replay")
+        output = self.root/"replayed.mkv"
+        saved = self.root/"reviewed.json"
+        report = self.call("silence", source, "--profile", "youtube-talk", "-o", output, "--plan", saved)
+        plan = json.loads(saved.read_text())
+        self.assertEqual(plan["cut_plan"], report["cut_plan"])
+        self.assertFalse(output.exists())
+        result = self.call("render", saved)
+        self.assertTrue(result["tool_result"]["verified"])
+        before = output.read_bytes()
+        plan["cut_plan"]["keep"][0]["end_frame"] -= 1
+        saved.write_text(json.dumps(plan))
+        self.call("render", saved, "--overwrite", ok=False)
+        self.assertEqual(output.read_bytes(), before)
+
+    def test_head_and_tail_are_measured_below_interior_detection_floor(self):
+        from _common.pacing import pauses, preset
+        detection = preset("youtube-talk")["silence_detection"]
+        self.assertEqual(pauses([-100, -12, -100, -100], 40, detection), [(0, 10), (20, 40)])
+        source = self.media("head-tail", kind="edges")
+        output = self.root/"trimmed-edges.mkv"
+        self.call("silence", source, "--profile", "sns-short", "-o", output)
+        gate = self.call("verify", output, "--source", source, "--profile", "sns-short")
+        self.assertTrue(gate["checks"]["leading"] and gate["checks"]["trailing"])
+        self.assertEqual(gate["cut_plan"]["cut_count"], 3)
+
+    def test_zero_cross_shift_finds_smallest_multichannel_discontinuity(self):
+        from _common.pacing_edit import splice_shift
+        pcm = [0]*60
+        pcm[10:16] = [-70, 70, -200, 200, -1, 1]
+        pcm[30:36] = [80, -80, 100, -100, 1, -1]
+        self.assertEqual(splice_shift(pcm, 2, 7, 16, 1), 1)
+        self.assertEqual(splice_shift(pcm, 2, 7, 16, 0), 0)
+
+    def test_refuses_bad_ranges_and_input_alias_even_with_overwrite(self):
+        source = self.media("guard")
+        before = source.read_bytes()
+        self.call("silence", source, "--profile", "sns-short", "-o", source, "--overwrite", ok=False)
+        invalid = self.root/"invalid.json"
+        invalid.write_text('[{"start_ms":120,"end_ms":90,"reason":"bad"}]')
+        dest = self.root/"not-written.mkv"
+        self.call("silence", source, "--profile", "podcast-natural", "--protect-ranges", invalid, "-o", dest, ok=False)
+        self.assertFalse(dest.exists())
+        self.assertEqual(source.read_bytes(), before)
 
 
 if __name__ == "__main__":

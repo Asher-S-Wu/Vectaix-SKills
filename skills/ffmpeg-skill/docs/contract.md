@@ -7,7 +7,7 @@ dry-run, input preservation and repeatability. It is the interface a planning ag
 consumes instead of reading `SKILL.md`, which stays written for a coding agent that
 follows the workflow by hand.
 
-The whole document is about 950 KB, almost all of it the 42 `tools` entries. `--tool NAME`
+The whole document is about 950 KB, almost all of it the `tools` entries: 41 tools and one alias (`crop`, see "Aliases"). `--tool NAME`
 (repeatable; `cut` or `cut.py`) keeps only the named tools under `tools`, in the order given,
 and every other key as it is: about 55 to 85 KB for one tool. An unknown name is refused (exit
 2) with the list of tools, and `doctor` does not take the flag.
@@ -26,7 +26,7 @@ The contract is derived from the code that runs, not maintained beside it:
 | Field | Meaning | Changes when |
 |---|---|---|
 | `contract_version` | shape of this document (`2.0`) | a key is renamed, removed or changes meaning |
-| `skill.version` | the npm / package.json version (`4.1.3`) | any release |
+| `skill.version` | the npm / package.json version (`4.24.0`) | any release |
 
 A release that adds a tool or a flag keeps `contract_version`; a breaking change to the
 ToolSpec shape bumps it. Consumers pin on `contract_version` and read `skill.version`
@@ -53,7 +53,7 @@ under:
 - **`stable`**: the 12 core tools (`render`, `look`, `caption`, `export`, `check`, `fit`, `cut`,
   `audio`, `loudness`, `graphics`, `silence`, `probe`; the MCP server's default `tools/list`). The
   table below holds for them for the whole of 4.x, as it held for every tool in 3.x.
-- **`beta`**: the other 30. The same table holds, except that an argument or an output key may be
+- **`beta`**: the other 29 (and the `crop` alias). The same table holds, except that an argument or an output key may be
   removed, renamed or made required in a minor release after it has been listed in `deprecated`
   for one minor release (not the three steps below). Tool names and script names are not
   removed in 4.x.
@@ -99,11 +99,14 @@ CHANGELOG line, and if the old behaviour was something a caller could reasonably
 on, the line says so.
 
 `contract --json` carries a top-level `deprecated` list, next to `contract_version`: one entry per
-thing the next major removes, `{"what", "since", "replacement", "removed_in", "where"}` with `where`
+thing the next major removes (or, for a beta tool's argument, the next minor), `{"what", "since", "replacement", "removed_in", "where"}` with `where`
 naming the surface (`cli`, `json`, `mcp`, `behaviour`). It was empty in 2.0.0, and it is empty again
 in 3.0.0: its two 2.x entries, **running on Python 3.9** (`since: 2.10.9`) and **running on
 FFmpeg 5.x** (`since: 2.14.0`), were settled by 3.0.0 and moved to `removed`
-(`removed_in: 3.0.0`). The 2.x warning lines are gone with them. 3.0.0 requires Python 3.10+ and
+(`removed_in: 3.0.0`). The 2.x warning lines are gone with them. From 4.20.2 to 4.22.0 it listed `overlay.py --emoji-assets`,
+`--emoji-scale` and `--emoji-max` (the beta rule): overlay draws text with drawtext and never read them, so
+each parsed, did nothing and said so with the warning `deprecated_option` (#749); 4.22.3 removes them, and
+overlay.py now refuses them as unknown options. 3.0.0 requires Python 3.10+ and
 FFmpeg 6.1+: every tool refuses an `ffmpeg`/`ffprobe` whose version it can read as older than 6.1
 (`kind: missing_tool`, `error.reason: ffmpeg_unsupported`; a git or vendor build whose version is
 unreadable is not refused), `doctor` names an unsupported Python or FFmpeg in `unsupported` and
@@ -167,7 +170,7 @@ removes a tool, a flag or an output key.
 
 | What changed in 4.0.0 | 3.x behaviour | 4.0 behaviour | Migrating from 3.x |
 |---|---|---|---|
-| The promise is split by tool (`stability`) | every tool under the same promise | the 12 core ones `stable`, the other 30 `beta` (see "Stability guarantee (4.x)") | Read `stability` in `contract --json`; pin a version if you depend on a beta tool's arguments |
+| The promise is split by tool (`stability`) | every tool under the same promise | the 12 core ones `stable`, the other 29 `beta` (see "Stability guarantee (4.x)") | Read `stability` in `contract --json`; pin a version if you depend on a beta tool's arguments |
 | `export.py`, a single-file video delivery (not GIF) that misses a required property: a missing picture or sound stream, the wrong video codec (for an editing master also its profile and pixel format), preset size or fixed frame rate, or a duration or `--max-mb` limit (#620) | exit 0 with `verified: false` | exit 1, `kind: verification`, the failed steps listed and the file kept. A failed loudness step still only sets `verified: false` | Read the exit status (or `status`) for a delivery that misses a required property, and keep reading `verified`: a loudness miss is still exit 0 with `verified: false` |
 | `fit.py --duration` whose implicit speed factor is above 1.15 or below 1/1.15 (#582) | retimed, with `large_speed_change` among the warnings | refused before ffmpeg runs, `error.reason: fit_method_required` (`details: {factor, threshold, source_duration, target_duration}`), dry runs with a known length included | Pass `--method speed` to retime or `--method trim` to trim; `--smooth blend` or `--smooth interpolate` also chooses a retime |
 | Delivery templates (`render.py --template`) (#575) | platform checks only | the template's `check` also runs `check.py --content` (black frames, freezes, flashes, silence, dropouts); a failed row fails the render and keeps the file | Fill the template with `--write-project` and set `"check": {"platform": "...", "content": false}` |
@@ -184,7 +187,7 @@ removes a tool, a flag or an output key.
   "deprecated": [],
   "removed": [{"what": "...", "since": "1.10.0", "replacement": "...", "removed_in": "2.0.0", "where": "cli | json | mcp | behaviour"},
               {"what": "running on FFmpeg 5.x (the requirements.ffmpeg floor)", "since": "2.14.0", "replacement": "FFmpeg 6.1 or later; ...", "removed_in": "3.0.0", "where": "behaviour"}],
-  "skill": {"id": "ffmpeg-skill", "version": "4.1.3", "execution_mode": "local", "kind": "execution",
+  "skill": {"id": "ffmpeg-skill", "version": "4.24.0", "execution_mode": "local", "kind": "execution",
             "entrypoints": {"cli": "...", "mcp": "...", "contract": "...", "doctor": "..."},
             "not_provided": ["AI reasoning", "decisions", "production plans", "project IR", "approvals", "network access", "transcription engine"]},
   "requirements": {"python": ">=3.10 (standard library only)", "ffmpeg": ">=6.1", "ffprobe": ">=6.1"},
@@ -219,7 +222,7 @@ One entry per tool under `tools`, sorted by id. Tool ids are stable:
 | `supports_json` | whether `--json` exists |
 | `supports_json_brief` | whether `--json-brief` exists (1.11.0): the same success document with `probe` replaced by a compact `summary` (`duration_s`, `width`, `height`, `fps`, `vcodec`, `acodec`, `channels`, and `lufs` when the tool measured one), `commands` replaced by the number of commands run, and the per-step `verification` list dropped (its verdict stays in `verified`). Tool-specific keys are unchanged, `--json`'s own output is unchanged, and a failure prints the same failure document either way |
 | `mutates_input` | always `false`: no tool overwrites its input |
-| `stability` | `stable` (the 12 core tools) or `beta` (the other 30); since 4.0.0, see "Stability guarantee (4.x)" |
+| `stability` | `stable` (the 12 core tools) or `beta` (the other 29); since 4.0.0, see "Stability guarantee (4.x)" |
 | `produces_artifact` | writes a file (media, PNG, HTML, EDL) |
 | `verification` | `{required, tools}`: which tools to run on the output afterwards |
 | `requires_visual_verification` | the picture changed; run `ffmpeg-skill/look` and inspect the PNG |
@@ -230,6 +233,16 @@ One entry per tool under `tools`, sorted by id. Tool ids are stable:
 | | `scenes` has `audio_only: true` and `video_required: false` after 3.2.0: an audio-only file is one scene, measured by `--beats`, `--audio-peaks`, `--speech` and `--highlights` (result key `audio_only: true`); `--sheet` and `--shots` refuse it. `render` has `audio_only: true` and `video_required: false` since 2.17.4: `--template podcast` and `--template audiogram` take an audio file. `join` has them since 0.9.1: audio-only inputs are joined as audio (no `look` needed then); mixing audio and video inputs is refused |
 | `deterministic_inputs`, `idempotency_hint` | see Repeatability |
 | `mcp` | the MCP tool name and its positional arguments |
+| `alias_of` | only on an alias (4.19, #683): the tool that does its job, e.g. `fit` on `crop` |
+
+### Aliases
+
+A tool folded into another keeps its script, its CLI options, its MCP name and its schema, and is
+marked `alias_of` (`_contract.ALIASES`). It is left out of what is advertised: the tool count,
+SKILL.md's table, README's Tools section and `tools/list`, full or default. `tools/call` runs it by
+name and the 1.x snapshot still pins its arguments. `crop` is the one alias: `crop.py --x X --y Y
+--width W --height H` runs the code `fit.py --rect W:H:X:Y` runs and writes the same file. Both
+take the box without `--x/--y` (or `X:Y`) as a centred one.
 
 ### Roles
 
@@ -282,10 +295,16 @@ The `audio` row FAILs (WARN when no loudness target applies) when the track is p
 the loudness pass or, when loudness is skipped, one volumedetect pass). `check --content`
 (opt-in; render.py `"check": {"content": true}`) adds `black`, `frozen` and `silence` rows
 from one decode pass, `dropouts` (2.17) from one audio-only pass, and `flashes` and `first frame` (2.23) from one
-video-only pass and a one-frame decode; without it the row set is unchanged.
+video-only pass and a one-frame decode, and `frame timing` (#574) from the packets' times, no decode; without it the row set is unchanged.
 `--compare REF` adds `similarity` (SSIM/PSNR against a reference); with it, `--expect-changed
 SPAN[@X,Y,W,H]|none` adds `change_scope`, which FAILs on a change outside the declared spans and when
-the two files could not be compared, and WARNs when a declared span did not change. `--expect-identity SIZE:MTIME_NS`
+the two files could not be compared, and WARNs when a declared span did not change. `--expect-audio-changed
+SPAN|none` is the sound's side (#442): an `audio_change_scope` row from a windowed difference of the two
+decoded tracks (0.1 s windows, same length only), graded the same way, with the `audio_change_scope` document.
+`--expect-removed START-END` (#442 phase 3) declares what a cut took out of the reference, which is
+then compared with those spans removed; both documents gain `removed`. `--change-grid 32|64|96`
+(#442) sets the tiles across (60, 30 or 20 px at 1080p; down is 9/16 of it), each with its own surveyed floor,
+and is refused where a tile would be under 30 px (64 needs 1920 px across, 96 needs 2880); `change_scope`'s `tile` names the grid used. `--expect-identity SIZE:MTIME_NS`
 adds `identity`, against the `output_identity` every writing tool reports (2.24). `--levels
 bt709|ebu-r103` adds `legal levels` (the share of luma and chroma samples outside the legal range,
 counted in every frame; FAIL when one frame passes `--levels-tolerance`, 1 %) and the `levels`
@@ -377,6 +396,18 @@ machine without the variable, with one exception: on a build whose `ffmpeg -enco
 asks for the CPU and gets what ffmpeg says about it. What ran is in the result's `encoder` and `hw`
 (see the keys added after 2.2.2, and `doctor`'s `gpu_encoders` and `covered_by` below).
 
+`FFMPEG_SKILL_ENCODE` (unreleased, #576) holds a project's house encoder settings, comma-separated:
+`codec=h264|hevc|av1|prores`, `quality=N`, `preset=<x264 preset>`, `hw=0|1`, and a bare `locked`
+(`FFMPEG_SKILL_ENCODE=codec=h264,quality=18,preset=medium,locked`). A flag the call leaves out takes
+the house value: `--codec`, `--quality`, an x264 `--preset`, and `--hw`/`--no-hw` as
+`FFMPEG_SKILL_HW` would (so not on `export.py`'s delivery presets, which keep their own codec and
+CRF; `render.py` passes no `--intermediate-preset` to its stages when a preset is pinned). Unlocked,
+a flag the call gives still wins. With `locked`, a flag given with another value, and `--fast`
+where a preset is pinned, is refused before ffmpeg runs, dry runs included (`kind: input`,
+`error.reason: encode_policy`, `details: {key, asked, policy}`). An entry that does not read is
+refused the same way (`details: {entry}`) by every tool the variable applies to: a house setting is
+never skipped. Unset, nothing changes. `render.py`'s and `batch.py`'s cache keys include it when set.
+
 `--plan FILE` (1.6) is a dry run that also writes a plan document: `{"plan_version": 1,
 "tool", "argv", "cwd", "inputs": [{"path", "size", "sha256_head_tail"}], "commands",
 "unbound_inputs", "output", "verify": [{"tool": "probe"}, {"tool": "check", "platform"}], "notes"}`. It
@@ -407,6 +438,64 @@ duration, factor and retime decision for `speed`. Saving a plan checks that its 
 matches the fingerprint taken before measuring it. Plan execution uses `argv` and measures
 the output duration separately.
 
+With `fit.py --fit crop` and a source whose size is known, dry-run JSON, saved plans and completed
+results also include a `crop` object (#581): the window kept, `{x, y, width, height}` in the
+source's displayed pixels (rounded), `source_width`, `source_height`, and `scaled` (`x`, `y`,
+`width`, `height`, `frame_width`, `frame_height`: the offset and size in the scaled frame the crop
+filter cuts from). It is computed from the numbers the crop filter is built from, not measured;
+`picture`, after a real run, is the measurement. A dry run whose input is not there yet has none.
+
+`silence.py --audition DIR` (#581) writes, per join between two kept ranges, a short clip of the
+cut as it sounds there and `DIR/index.json` listing them; the result's `audition` is the same
+document (`dir`, `index`, `seconds`, `height`, `count`, `cuts`). Each entry of `cuts` has
+`cut_index`, `source_out`, `source_in`, `output_t` (the join's time in the cut), `clip`,
+`clip_source` (the two source ranges joined), `join_at` (seconds into the clip) and `duration` and
+`audio`, measured on the written clip (`null` under `--dry-run`). A clip holds at most
+`--audition-seconds` (2 by default, 0.5..10) of each side, never more than that side's own range,
+joined the way the cut is (no fade), at most 360 lines high and never enlarged, in the default
+codec whatever `--codec` says, `.mp4` (`.m4a`
+for a sound-only cut). A range removed at the file's start or end joins nothing and has no clip.
+`DIR` must exist (`output_dir_missing`); an existing clip or index is `output_exists` without
+`--overwrite`, and so is an existing `-o`, before the first clip. Under `--list` the clips are rendered and nothing else is; otherwise they are
+written before the cut, which they do not need. `--max-cuts` bounds the number of clips, under `--list` too. A dry run
+writes nothing. `--audition-seconds` without `--audition`, and
+`--audition` with `--filler-list`, `--profile`, `--protect-ranges` or `--extract-profile`, are
+refused.
+
+With `fit.py --fit pad` or `--fit blur` and a source whose size is known, the same documents carry
+`placed` (#581 part 2): where the picture lands in the frame, `{x, y, width, height, frame_width,
+frame_height, scale, source_width, source_height}`, from the filters' own rules (scale rounds half
+away from zero; pad floors the picture's size and offset to the chroma grid of the line written,
+4:2:0, or 4:2:2 for `--codec prores`; the blur graph floors only the offset, to the source's grid).
+`picture`, after a real run, is the measurement.
+
+`cut.py --audition DIR [--audition-seconds S]` (#581 part 2) writes the same clips and index for the
+joins of a `--segments`, `--remove` or `--word-segments` cut, but cut from the file the cut wrote,
+after it: a stream copy joins where its keyframes landed (`source_in` is the keyframe, as in
+`snapped_segments`) and a re-encode on the frame, so a clip is the join as it was made. The result's
+`audition` adds `path` (the cut's `mode`), `made_from` (the output) and `commands` (the clips'
+lines; the result's `commands` and `encoder` stay the cut's); `clip_source` is the range of the
+written cut a clip holds. One range has no join and is refused, as is `--audition-seconds` without
+`--audition`; `DIR` must exist (`output_dir_missing`), and every clip and the index are guarded
+before the cut. A dry run plans the clips (`duration` null) and writes nothing.
+
+`render.py` results, dry runs included, carry `clips` (#581 part 2): per project clip `{clip, src,
+speed_factor, crop, placed}`. `speed_factor` is that clip's speed stage's (1.0 with none); in a dry
+run whose clip is cut first it is computed from the planned length the stage's `--duration` is built
+from. `crop` and `placed` are the fit stage's for a one-clip project (in a dry run whose fit input is
+not written yet, from `fit.py`'s own dry run of the clip's picture, which the cut and the speed stage
+keep); with several clips `join.py` frames each and they are `null`. The fit stage's `timing` is
+passed on as `timing`.
+
+`render.py --preview` (#581 part 2) renders the whole project at its own frame, every stage at the
+`--fast` preset, so captions, graphics and overlays are laid out as the final's, then makes the
+delivered picture small with `proxy.py` (the short side 540, never enlarged, quality 30) into
+`<output>_preview.mp4` beside the output; the project's output is not written, the export (when the
+project has one) writes into the work directory, the check stage is not run (`check_preview`), and
+the result has `preview: true` and no `picture` (that was the full frame). It refuses `--stop-after`,
+`--export-timeline`, `--write-project`, `--init`, `--list-templates`, `--compare-project` (it checks a
+full-size render), a saved plan, a template pack and an audio-only output.
+
 New `sequence` plans add a complete-file `sha256_full` fingerprint for each selected frame
 in `inputs`. The additive `sequence_frames_sha256` field binds their order and contents.
 The tool checks the same fingerprints again before saving the plan. Replay, including replay with
@@ -435,7 +524,7 @@ on one machine and VideoToolbox bytes on another; `encoder` in the result says w
 
 ## `provides`
 
-`provides` lists these 42 tools by a cross-repository Capability id, for
+`provides` lists these 41 tools and the `crop` alias by a cross-repository Capability id, for
 `kajisho5/AI-video-production-OS`'s `CapabilityContract.provides`
 (`docs/SPEC.md` there), matching the ids already assigned to this Skill in
 that project's own `docs/CAPABILITY_MATRIX.md` section 9 ("ffmpeg-skill's
@@ -667,6 +756,11 @@ timeout. The field is an SPDX identifier for a recognized GPL or LGPL notice, `"
 FFmpeg's nonfree build notice, or `null` when the binary or its notice could not be read or
 recognized. The result is informational and leaves capability decisions and the exit code unchanged.
 
+`doctor`'s `ffmpeg_tested` field (#556) says whether the FFmpeg the tools run is one the test suite covers:
+`{tested: "6.x-9.x", build: release|git|unknown, covered, why?}`. When it is not (another major, a git
+or vendor build, an unreadable version), doctor prints a warning line and every tool adds one
+`ffmpeg_version_untested` warning to its result; nothing is refused and the run goes on as before.
+
 `doctor`'s `ffmpeg_security` field compares the `ffmpeg` and `ffprobe` versions with a small table of
 high-severity FFmpeg CVEs and the first upstream release on each branch that carries the fix. The table is
 hand-maintained in `scripts/_contract.py` (`FFMPEG_ADVISORIES`), copied from
@@ -755,7 +849,8 @@ and says so (warning `emoji_not_drawn`). A `--fonts-dir` is searched by the prob
 it never moves `ok` or any tool's `usable`.
 
 `caption.py`, `graphics.py` and `overlay.py` gained `--emoji auto|color|png|mono|none`,
-`--emoji-assets DIR`, `--emoji-scale FLOAT` and `--emoji-max N` in 1.15; `graphics.py` also gained
+`--emoji-assets DIR`, `--emoji-scale FLOAT` and `--emoji-max N` in 1.15 (`overlay.py` never read the last
+three: deprecated in 4.20.2 and removed in 4.22.3, #749); `graphics.py` also gained
 `--text-render auto|ass|drawtext` and `--write-ass PATH`. New success keys: `emoji`
 (`{"mode", "count", "clusters", "assets", "missing", "overlays"}`) on `caption.py` and
 `graphics.py`, and `text_renderer` (`"ass"`|`"drawtext"`), `script` and `ass` (the generated file,
@@ -784,7 +879,27 @@ shell, but an agent ecosystem should use the structured form. No tool, CLI or MC
 runs a shell, evaluates strings, or executes anything other than the named script,
 `ffmpeg` and `ffprobe`.
 
+Every input of every `ffmpeg` and `ffprobe` command a tool runs carries
+`-protocol_whitelist file` (#572), so a file a demuxer finds named inside another file is opened
+as a local file or not at all; `commands` shows it. `FFMPEG_SKILL_ROOTS` (unset by default) names
+the directories a run may use, separated by `os.pathsep` (`:`, `;` on Windows), each absolute:
+when it is set, an input or an output that does not resolve under one of them, symlinks
+followed, is refused before ffmpeg runs, dry runs included (`kind: input`,
+`error.reason: path_outside_roots`, details `{path, resolved, roots, ignored}`; an entry that is
+not absolute allows nothing and is listed in `ignored`). It covers the inputs and the output of
+every ffmpeg/ffprobe command, every file a tool writes itself (side files, `--plan`), the text
+and JSON files it reads (projects, recipes, brands, subtitles), `color.py --lut`, and
+`render.py --work`/`--cache`/`--audit-log` and `batch.py`'s `output_dir`/`--work`. The system
+temp directory is always allowed, because the tools keep their intermediates there, and so is
+reading the skill's own `templates/`; a font is not checked. `verify.py` reports a step refused
+this way as that step's failure (`kind: verification`), as it does any step's.
+
 ## JSON output
+
+`wrote` is the document's first line after `status` when a media file was written: its length, `(ASKED N s: M s
+longer|shorter)` when that misses `expected_duration` by more than 40 ms, the frame and rate, and
+whether it holds picture and sound. It restates measured fields for a reader of the top of the
+document; a program reads `probe` and `duration_error_ms`.
 
 The common result writer computes `verified` from the output probe or an equivalent
 artifact check and requires every verification step to pass. `lossless` is true
@@ -855,6 +970,7 @@ Per-tool keys added in 1.17, all additive:
 | `timeline` | `render.py --export-timeline FILE` | `{format, rate, duration, frames, clips, transition, transition_frames, music, markers, notes, not_exported}`: the written timeline's own numbers (`rate` is exact, `"30000/1001"` for 29.97) and what the project asked for that an editor timeline cannot carry. Nothing is encoded (`commands: []`); `verified` means the file was written and reads back as its format (`verification` step `parse`) -- not that an editor opened it |
 | `templates` | `render.py --list-templates --json` | one row per shipped template: `{template, destination, frame: {width, height} or null for an audio destination, fit, max_duration, lufs, safe: {top, bottom, left, right}}` (unreleased: before, the table was printed under `--json` too). `render.py --init FILE --json` prints the plain success document with `output` the file it wrote |
 | `cache` | `render.py --cache` | `{dir, ffmpeg, hits, misses, miss_reasons, saved_seconds, entries}`, plus `would_hit` under `--dry-run`. `miss_reasons` (unreleased, additive): `[{stage, reason, ...}]`, `reason` one of `not_cached`, `sidecar_missing`, `artifact_missing`, `sidecar_corrupt`, `artifact_truncated`, `no_output_path`, `destination_not_owned` (a file already at the stage's path in `--work` is not one this render wrote). The ffmpeg build banner, the skill version, the contract version, the forwarded flags (`--fast`, `--codec`, …), the GPU setting (`FFMPEG_SKILL_HW` and whether `--hw`/`--no-hw` made it explicit) and the output's extension are all part of every key, so a cache is never reused across any of them — a `--fast` draft is never served to a run that did not ask for one |
+| `render_path`, `render_path_reason` | `render.py` (#357) | `fused` when the picture and the sound were encoded once, `staged` when every stage wrote a file of its own (`--staged` asks for it). Fused needs one uncut clip whose stages are `fit`, `captions` and `loudness` (each optional) before a platform `export`: fit, caption and loudness are run as themselves up to their encode, against the frame fit plans (an internal variable between `render.py` and its children, not a flag), and the export reads the source through their filters, the loudness measured on the source. `render_path_reason` is `null` when fused, else one code: `staged_requested`, `cache`, `stop_after`, `preview` (a preview never writes the final), `no_encoding_export`, `export_not_a_platform_preset`, `clips_cut_or_joined`, `audiogram_stage`, `silence_stage`, `graphics_stage`, `overlays_stage`, `audio_stage`, `source_variable_frame_rate`, `source_rotated_or_anamorphic`, `source_hdr`, `source_subtitle_or_data_streams`, `source_several_audio_tracks`, `fit_not_planned`, `captions_not_planned`, `loudness_not_planned` (the stage refused its plan: the staged path runs it and says why), `fit_not_one_picture_chain` (a retime, trim or fade), `fit_changes_frame_rate`, `captions_not_one_picture_chain` (emoji drawn as overlays). Fused, `stage_pictures` has no `fit` entry (fit wrote no file to measure) and the loudness stage's check is made on the delivery the export measured. On a result that reached the delivery |
 | `intermediate_preset` | `render.py` | The x264/x265 preset the stages before an encoding export ran at: `--intermediate-preset`, default `superfast` since 2.16 (`veryfast` in 2.15). `null` when no stage received it: no encoding export was reached, `--fast`, `--stop-after` before the export, a `copy` export, or nothing but the export encoded. Present on every render result, early stops included |
 
 Per-tool keys added in 1.17.1, all additive:
@@ -887,10 +1003,13 @@ Per-tool keys added after 2.2.2, all additive:
 | `silent` | `join.py` (every run) | `[{index, path, peak_db, at, end}]`: inputs whose whole-file audio peak (volumedetect) is at or below `--silence-threshold` (default -50 dBFS) and that `--on-silent warn` (default) joined anyway, with a `notes` line; `at`/`end` are where the input sits in the output, in seconds (a transition overlaps its neighbours). An input named by `--allow-silent N[,N]` (1-based) is a planned pause: always joined, listed with `intended: true`, no warning or note, whatever `--on-silent` says. `[]` otherwise. `--on-silent fail` names them in the `kind: input` refusal's `problems` (reason `silent (peak -91.0 dBFS)`), `skip` lists them under `skipped`. An input with no audio stream is never silent; `verified` is unaffected |
 | `short_segments`, `duplicates` | `join.py` (every run) | warnings, never refusals, and the join command is unchanged: `short_segments: [{index, path, duration}]` names each measured input shorter than 2 frames at the join's fps (an audio-only join: shorter than 0.05 s); `duplicates: [{path, indices}]` names a path (compared resolved) listed more than once — repeating a clip can be intended. `[]` when none; each non-empty one adds a `notes` line |
 | `silent` | `waveform.py` (video mode) | `true` when the input audio's whole-file peak is at or below `--silence-threshold` (default -50 dBFS), which draws a flat line; `--on-silent warn` (default) renders it anyway with a `notes` line, `fail` refuses (`kind: input`) before ffmpeg runs. `false` when audible, `null` under `--dry-run` (nothing measured). `verified` is unaffected |
+| `encode`, `preview` (unreleased, #576) | every re-encoding tool, `export.py`, `render.py`, `batch.py`'s rows | `encode`: the settings the last video encode ran with, read off its command line as `encoder` is (absent when nothing encoded video): `{codec, crf, preset, hw, policy}`, `crf` and `preset` `null` where the encoder takes none (ProRes, VideoToolbox, whose `-q:v` is in `commands`), `policy` `{locked, applied}` (the keys `FFMPEG_SKILL_ENCODE` set for this tool's own flags, the call not giving them) or `null` when the variable is unset. Two runs whose `encode` differs drifted. `preview: true` when `--fast` made the output a preview (absent otherwise): it is not a final |
 | `encoder`, `hw`, `notes` | every re-encoding tool, `export.py`, `render.py`, `batch.py` (and its rows), `waveform.py` | `encoder`: the video encoder the last command ran (after any GPU→CPU fallback; under `--dry-run`, the planned one), `copy` for a stream copy; absent when no command encoded video. A tool that runs other tools reports its stages': `render.py` its stages and an executed plan's tool, `waveform.py` the title/caption stage that writes its file (its `commands` include that stage's). `hw` is present when VideoToolbox was asked for (`--hw`, `FFMPEG_SKILL_HW=1`, or a stage or `batch.py` item that reported it), on `export.py` when `FFMPEG_SKILL_HW=1` is set but its delivery preset does not take it, and when an encode ran on VideoToolbox because the build has no `libx264`/`libx265`: `{requested, source: flag\|env\|auto, used, fallback, notes}`. `requested` says whether this run's encodes were asked onto VideoToolbox (`false` for that export, and for `source: "auto"`, where nobody asked: `notes` names the missing CPU encoder and the one that ran, and `--no-hw` is not offered as a remedy since there is no CPU encoder to go back to; a job VideoToolbox refuses there is a plain `kind: ffmpeg` failure, not retried), `used` whether the encoder that ran last is VideoToolbox (`null` under `--dry-run`, which ran nothing, and when the tool encoded nothing itself: `batch.py`, whose top-level `hw` gathers its items' `requested`/`source`/`fallback`/`notes` while each `results` row carries the item's own `encoder`, and `hw`/`notes` when VideoToolbox was asked for), `fallback` whether a job VideoToolbox refused was re-encoded on the CPU, and `notes` why. Only a VideoToolbox failure (the encoder could not open, or its compression session failed) is retried on the CPU; any other failure is reported as it happened, once. Every VideoToolbox encode adds a top-level `notes` line: its quality is not CRF-equivalent (`--quality` / a preset's CRF maps to `-q:v` approximately), and `verified` stays what it is for every tool, the measured properties of the output. A `kind: ffmpeg` failure under `--hw` / `FFMPEG_SKILL_HW` carries `encoder` and `hw` for the command that ran last (a stage's, when `render.py`/`waveform.py` re-raise it); when the command itself failed inside the run (not a tool's own check afterwards, such as `cut.py`'s), its message also names that encoder |
 | `transcription` | `caption.py --transcribe` (every `--mode`); inside `filler` for `silence.py --filler --transcribe` | `{routing, detected_language?, engine, model, language}`: the engine and model that made the transcript; `language` is the language the engine was told -- the one named (`--language`, `--filler-lang`), else the one auto's detector named -- and, when nothing was named, the language the engine decoded where it reports one (whisper.cpp's word-timing JSON, faster-whisper, openai-whisper's word-timing JSON), else `null`; `detected_language` is present when auto's whisper.cpp detector named one; `routing` says why `--engine auto` chose the engine (`"requested"` for a named engine), ending `, no Parakeet engine transcribed it` when auto chose Parakeet and a Whisper engine made the transcript after every Parakeet engine failed |
 | `reencode_reason`, `segment_precision`, `least_exact_precision`, `start_snapped` | `cut.py` (every run) | `reencode_reason`: why anything was re-encoded, distinct values in first-seen order, `[]` for a clean copy: `requested` (`--accurate`), `codec` (`--codec`), `vfr`, `vfr_inconclusive`, `pcm_container`, `copy_failed`, `stream_lost` (the copy wrote no video or no audio: an MPEG-TS copy whose window holds no video keyframe, #367), `tolerance`, `concat_fallback` (a `--segments` join that could not stay a stream copy, which now also sets `reencoded: true` and `mode: hybrid`; it reported `copy` before). `segment_precision`: each `--segments` segment's precision (`null` for one segment); `least_exact_precision`: the least exact of them, on every run. Since 3.0.0 `precision` is the least exact segment's, equal to `least_exact_precision`, and `keyframe_snapped` equals `start_snapped` (2.x: `precision` was the whole run's, `packet` only when nothing re-encoded, and `keyframe_snapped` was `precision == "packet"`, a stream copy end to end; see "What 3.0 changed"). `start_snapped`: measured, `true` when a copied segment's picture starts more than one frame from its requested start (or its start could not be measured: an unknown start is never claimed exact), `false` when every start is where asked or everything re-encoded, `null` under `--dry-run`. `requested_segments`/`requested_duration` keep their meaning, the request clamped to the media's duration: a segment ended with the video (less than a frame of sound trimmed) shows in `duration_delta_seconds` and a `notes` line |
+| `snapped_segments`, `copy_drift_large`; step `copy_span` | `cut.py` (a stream copy of video) | `snapped_segments`: `[[in, out], ...]`, one pair per segment on the source's clock, where the copy can land, from the source's keyframes: `in` is the keyframe it begins at (the first picture at or after the start when an MP4 edit list hides the pre-roll, so `in` is then the start), `out` the end keyframe of a `--segments` part on B-frame `.mp4`/`.mov`, else the requested end; read it against `requested_start`/`requested_end`/`requested_segments`. `null` for a re-encode, an audio-only copy and `--dry-run`. `verification[]` step `copy_span` holds the written picture's length (the container's, plus 0.05 s, where the format states no stream length) to the sum of the spans, within one frame plus the source's reorder depth per part (`provenance: input_premeasurement`); a miss is `ok: false`, `verified: false`, exit 0, the file kept, with a note suggesting `--accurate`. A copy whose in or out sits more than 0.25 s from the request (half the default `--tolerance`) also adds the warning `copy_drift_large` `{seconds, threshold}`. The older step `cut_total_duration` (a `--segments`/`--remove` copy's total against the request, within `--tolerance`, `provenance: user_specified`) stays beside it, and an audio-only copy has only that one |
 | `caption_srt` | `render.py` | the SRT the captions stage generated from a `captions.text` cue file, delivered as `<output>.srt` beside the output and guarded with it before the first stage (an existing one is refused without `--overwrite`, an input is never replaced); the planned path under `--dry-run`; `null` with no such stage, captions from `srt`/`ass`, `--stop-after` before the export, or when it was not delivered: a `caption_srt_not_delivered` skip says why (`cached`: the stage came from `--cache`, which keeps its video only; `timeline_changed`: the export trimmed the delivery, so the cue times are not its own) (#510) |
+| `compare_project`; step `compare_project` | `render.py NEW.json --compare-project OLD.json` (#442 phase 4) | `{project, reference, differences, expect_changed, expect_audio_changed, expect_removed, check, ok}`. The reference is OLD's own output, the previous render (refused when it is missing, and as `output_is_input` when it is the new output). Each project key that differs is mapped to check.py's declaration: a caption cue that changed (or every cue, when the captions' style changed or the cues are an ASS file) and an overlay or graphic entry whose definition or window changed are their own spans; `brand` and `template` are the whole picture, `audio` and `loudness` the whole sound, `export` both; a later `in` on the first clip and an earlier `out` on the last are removed spans of the previous render's time (and move every later cue and layer by the head's length, so one that moved with them is unchanged, while a video layer, a graphic that runs to the clip's end and a fading whole-clip overlay are changed; a cut under an `audio` block, a `loudness` stage or a normalising export is the whole sound); `output`, `check` and `chapters` change no frame. Any other difference (a clip added, removed or re-timed otherwise, `transition`, `silence`, `fit`, `frame`, `audiogram`, `snap`) is refused before the first stage, dry runs included (`error.reason: project_diff_not_derivable`, `details.not_derivable`): the check is never run against a guessed scope. After the last stage `check.py OUTPUT --compare REFERENCE` runs with the derived flags; `ok` is whether its `change_scope` and `audio_change_scope` rows passed, and `ok: false` fails the render (`kind: verification`, the file kept). Under `--dry-run` the declaration is reported and `check`/`ok` are `null` (a `check_dry_run` skip). It does not combine with `--stop-after`, `--export-timeline`, `--write-project`, a pack or a plan |
 | `kept` | `batch.py` `results` rows | an item stopped by Ctrl-C/SIGTERM while its last step ran, when that step had already written a file at the final path that was not there when it started (`export.py --normalize` keeps its encode during the loudness pass): the path, on disk and unverified. `render.py` reports the same in its failure document's `output` and message: a stage that writes the delivery is watched (size, mtime, inode before it starts), and a file it left there is kept, while one it did not change is not claimed (#510) |
 | `possible_reencode_reason` | `cut.py` (every run) | under `--dry-run`, the `reencode_reason` values a real run may still add to a plan of `mode: copy` or `smart` (then `hybrid` or `accurate`), since the dry run does not write or measure the output cut (a `--segments` dry run does read the source's packets, and judges each part against `--tolerance` from them): `copy_failed` and `stream_lost` on every planned copy, `tolerance` when a copied part is judged by its written length (a single segment, video or audio-only; a `--segments` part of a source with no B-frames, a Matroska/MPEG-TS part or an audio-only part; not under `--tolerance -1`), `concat_fallback` on a `--segments` stream-copy join, `smart_fallback` for `--smart`; a `notes` line says the same. `[]` in a real run and for a plan that already re-encodes (#510) |
 | `edit_list`, `stored_preroll_seconds`, `av_start_skew_seconds`, `notes` | `cut.py` (every run) | `edit_list`: `true` only for a single-segment `.mp4`/`.m4v`/`.mov` stream copy, which by default since 3.0.0 keeps the MP4 edit list the copy writes (`--no-edit-list` restores 2.x's `-avoid_negative_ts make_zero`): the keyframe's pre-roll is stored but hidden, so the picture starts at `--start`. `stored_preroll_seconds`: with `edit_list`, the seconds decoded from the keyframe the copy's seek lands on (measured with the seek ffmpeg makes) up to the first presented frame; `null` otherwise. With an edit list a copy is judged by its video's length (a `notes` line says so when the container is longer), and one that starts where asked but ends past `--tolerance` re-encodes (`tolerance`) without a `lossless_alternative`. `av_start_skew_seconds`: the output's audio start minus its video start (`null` when either is missing or under `--dry-run`); on a stream copy, when it is more than max(2 frames, 0.1 s) away from the source's own audio/video offset where the copy's picture starts (the keyframe it began from; `--start` with an edit list), a `notes` line names `--accurate`, and the edit list for a single `.mp4`/`.mov` copy whose start snapped under `--no-edit-list`. A re-encode carries no such note. The skew is reported, never repaired. `notes`: what the run did that a caller should know, in plain sentences (`[]` when nothing) |
@@ -922,6 +1041,8 @@ silence a tool reported as fine while another measurement disagreed):
 | `verification[]` step `duration` (`property: audio_duration`) | `loudness.py` | the output's sound against the input's, to one AAC frame (at least 0.03 s): a levels pass changes no timing. A length that cannot be read fails the step with `reason: not_measured` |
 | `inputs_duration`, `transition_shortening`; step `duration`'s `inputs_total` | `join.py` | the clips' own total and how much the transitions took out of it. `expected_duration` is derived from the transition the join applied, so it cannot show that on its own |
 | `frame_rate`, `clip_frames`, `transition_frames` | `join.py` (video join; added after 3.6.2) | the join's rate as an exact fraction (`"30000/1001"`), the whole frames of it each clip holds (its sound is cut to the samples those frames last), and the frames each transition overlaps (`--duration` rounded to whole frames, at least 1; `0` for `--transition none`). Lengths and xfade offsets are counted in these frames, never in rounded seconds (#455, #468); `inputs_duration` and `expected_duration` are derived from them. A pending `--dry-run` input counts 0 frames |
+| `audio_lead_seconds`, `audio_lag_seconds` | `join.py --audio-lead` / `--audio-lag` (video join, #675) | the J-cut or L-cut applied at every boundary, `--audio-lead`/`--audio-lag` rounded to whole frames of the join's rate (only the key of the flag given is present). `expected_duration` is the clips' sum less this per boundary, and `inputs_duration` / `transition_shortening` are left out because the cut, not a transition, took the time. Refused with `error.reason` `audio_cut_transition`, `audio_cut_copy`, `audio_cut_both_flags` or `audio_cut_too_long` (under one frame, or not shorter than a clip) |
+| `tracks` | `audio.py --track` (#420) | one entry per audio stream of the written file, in order, the input's own sound first: `{index, file, title, language, channels, duration}`. `file` is the source; the other four are read back from the output (ffprobe's tags and channels, the decoder's count for `duration`, seconds), `null` where the file holds none or the length could not be counted; a dry run lists the names and languages asked, with `channels` and `duration` null. A `track_tags` step compares the names and languages asked with the file (`.mov` stores a language only from QuickTime's table, so one it does not keep fails the step), the `streams` step counts the audio streams, and a `track_duration` step with `reason: not_measured` says a length could not be counted. A track longer than the picture by more than a frame is kept whole and warned (`track_longer_than_picture`) |
 | `margins` | `silence.py` | `{lead, tail}`: the seconds of each silence kept before speech starts (`--margin-lead`) and after it ends (`--margin-tail`); both equal `--margin` unless one is named. Absent under `--filler` with neither `--speech-aware` nor a sentence flag, which removes no silences |
 | `silence_positions`, `sentence` | `silence.py --sentence-min-silence` / `--sentence-margin-tail` | per entry of `silences`, `sentence_end` when the transcript word before it ends in sentence-final punctuation, else `inside`; and `{min_silence, margin_tail, source, word_timings, sentence_end_words, silences}`. `sentence_end_words: 0` means the transcript had no such punctuation, so every silence used `--min-silence` and `--margin-tail` (warning `sentence_ends_not_found`) |
 | `silence_kinds`, `silence_breakdown` | `silence.py` | per detected silence, `digital` (at or below -90 dBFS) or `below_threshold` (quiet sound under `--threshold`), and the count and seconds of each with the level that defines it |
@@ -990,6 +1111,12 @@ point crosses the motion or detail threshold. The `crop_content_off_centre` warn
 includes the affected axis, suggested anchor and `review_points`. `kept.start` and
 `kept.end` are fractions of the displayed source along that axis.
 
+Keys added after 4.8.0, additive (#547):
+
+| key | tool | what it holds |
+|---|---|---|
+| `placement` | `caption.py --mode burn`, `overlay.py`, `graphics.py` (not under `--dry-run`) | where what the run drew landed in the frame it wrote, measured: `{measured, x, y, width, height, frame_width, frame_height, touches_edge, samples}`. The run's own filter graph is rendered over a black and a white frame of the written size at the instants the layer is on screen, and the box is the rectangle of the pixels the layer changed (outline, box and any opacity above a few percent included). One box per run: the union of the cues (`caption.py`, sampled at each cue's middle, at most 12 cues and always the longest) or of the template's four instants (`graphics.py`); the end of the fade-in for `overlay.py`. `touches_edge` lists the frame edges the box reaches: a layer cut by the frame and one flush with it look the same in the pixels, so it says where, not why. `{measured: false, reason}` and a note when no frame came back. A measured box removes `rendered_placement` from `unverified` (`legibility` stays); `render.py` does not pass it on and keeps `rendered_placement` |
+
 Each `review_points` entry has `source_time` (the sample seek time in seconds),
 `output_time_estimate` (the corresponding seek after trimming and retiming, or
 `null` when the output frame rate or length is uncertain or the seek would fall after
@@ -998,18 +1125,24 @@ the last frame's start), `signal` (`motion` or `detail`),
 are review positions for `look.py --at`. A sampling timeout counts as `unmeasured`.
 `subject_framing` remains in `unverified`.
 
+Keys added after 4.14.0, additive (#647):
+
+| key | tool | what it holds |
+|---|---|---|
+| `zoom` | `fit.py --zoom in\|out` | the timed move as run: `{direction, from, to, start, end, anchor {x, y}, frame {width, height}}`, times in output seconds. After a real run, `check` compares the output's packets with the source's: `{measured: true, source_frames, output_frames, max_timestamp_drift, source_duration, output_duration, source_fps, output_fps, frames_match, timestamps_match, duration_match, fps_match}`, or `{measured: false, reason}` when the frame times could not be read or the run also trims, retimes or regrids the picture (`--duration` that changes the length, `--fps`, a variable-rate conform) |
+
 Keys added for the alpha path beyond `export.py` (additive; the `alpha` step on an alpha source without `--keep-alpha` is the one change to an existing run, see below):
 
 | key | tool | what it holds |
 |---|---|---|
-| `alpha_codec`, `alpha_mode`; step `alpha` | `color.py --correct/--lut --keep-alpha`, `graphics.py --keep-alpha`, `overlay.py --keep-alpha`, `background.py --transparent` | `alpha_codec`: the alpha line written (`--alpha-codec prores4444` (default), `qtrle`, `png`, `vp9`; the output must be a container that holds it, `.mov`/`.mkv`, `.mov` for qtrle, `.webm`/`.mkv` for vp9). `alpha_mode`: `straight` or `premultiplied` (`--alpha-mode`). The line keeps the source's colour tags and converts no matrix, as `--codec prores` does (an RGB source that is neither HDR nor BT.2020, on a `prores4444`/`vp9` line has no matrix to keep: it is converted to BT.709 and tagged so; an HDR or BT.2020 one is not: FFmpeg's own conversion makes its YUV, as before); `--codec` and `--keep-alpha` together are refused, and `--hw` leaves the line on the CPU. `alpha` step: `written {codec, pix_fmt, alpha_plane}` read back, `frames {expected, measured}`. `color.py`: the alpha is split off before the grade and merged back, so the written alpha must equal the source's frame by frame within 2 of 255 (`comparison {ok, paired, worst_delta, worst_frame}`). `graphics.py`/`overlay.py` (`property: alpha_at_least_source`): drawn layers add coverage, so every written frame's alpha must be at or above the source's within 2 of 255, the stream must store an alpha plane, and the output must not have turned opaque in every frame the source was transparent in (`reason`: `alpha_below_source`, `no_alpha_plane`, `opaque_everywhere`). `background.py --transparent`: every frame's alpha read back as 0 (`provenance: specification`). `--keep-alpha` on a source with no alpha plane is refused (`kind: input`) |
+| `alpha_codec`, `alpha_mode`; step `alpha` (and, for `color.py --source-alpha-mode`, `source_alpha_mode` on the result and on the step: `straight` or `premultiplied`, #453) | `color.py --correct/--lut --keep-alpha`, `graphics.py --keep-alpha`, `overlay.py --keep-alpha`, `background.py --transparent` | `alpha_codec`: the alpha line written (`--alpha-codec prores4444` (default), `qtrle`, `png`, `vp9`; the output must be a container that holds it, `.mov`/`.mkv`, `.mov` for qtrle, `.webm`/`.mkv` for vp9). `alpha_mode`: `straight` or `premultiplied` (`--alpha-mode`). The line keeps the source's colour tags and converts no matrix, as `--codec prores` does (an RGB source that is neither HDR nor BT.2020, on a `prores4444`/`vp9` line has no matrix to keep: it is converted to BT.709 and tagged so; an HDR or BT.2020 one is not: FFmpeg's own conversion makes its YUV, as before); `--codec` and `--keep-alpha` together are refused, and `--hw` leaves the line on the CPU. `alpha` step: `written {codec, pix_fmt, alpha_plane}` read back, `frames {expected, measured}`. `color.py`: the alpha is split off before the grade and merged back, so the written alpha must equal the source's frame by frame within 2 of 255 (`comparison {ok, paired, worst_delta, worst_frame}`). `graphics.py`/`overlay.py` (`property: alpha_at_least_source`): drawn layers add coverage, so every written frame's alpha must be at or above the source's within 2 of 255, the stream must store an alpha plane, and the output must not have turned opaque in every frame the source was transparent in (`reason`: `alpha_below_source`, `no_alpha_plane`, `opaque_everywhere`). `background.py --transparent`: every frame's alpha read back as 0 (`provenance: specification`). `--keep-alpha` on a source with no alpha plane is refused (`kind: input`) |
 | `alpha_dropped`; step `alpha` with `reason: alpha_dropped` | `color.py --correct/--lut/--to-sdr` (and `--retag` when its copy falls back to a re-encode), `graphics.py`, `overlay.py` without `--keep-alpha` | on a source whose alpha is used (a frame below opaque; measured, streamed frame by frame, only when the source stores an alpha plane or a palette, so an opaque source runs and reports exactly as before; a stored plane whose alpha cannot be read counts as used and a kept step on it fails with `reason: source_alpha_unmeasured`; a VP9 source or layer with alpha needs the libvpx-vp9 decoder, `error.reason: decoder_missing` without it): the output's opaque line drops it, so the `alpha` step fails (`attribution: artifact`, a `hint`, an `alpha_dropped` warning) and `verified` is false. `--drop-alpha` says an opaque output is wanted: no step, `alpha_dropped: true` and a note. An `overlay.py --video` layer with alpha keeps it: a VP9 one is decoded with libvpx-vp9, an RGB one (qtrle, PNG) is converted to BT.709 with its alpha plane |
 
 Per-tool keys added after 2.10.11 ("nothing happens silently"), all additive:
 
 | key | tool | what it holds |
 |---|---|---|
-| `font_used` | `overlay.py --text`, `graphics.py`, `caption.py` burn mode, `grid.py --label auto` | the font face the text was drawn with: `{asked, file, family, how, substituted, via?, fonts_dir?}`. `file` and `family` name that one face: drawtext (`overlay.py`, `graphics.py`, `grid.py`) draws every glyph from it (a glyph it lacks is its missing-glyph box), while libass (`caption.py`) draws a glyph it lacks from another face, which is not recorded. `how`: `font_file` (the caller's file), `script` (picked to cover the text's script), `resolved` (the asked family resolved to a file by `fc-match` or the Windows Fonts folder; for libass, the file fontconfig picks for the family), `by_name` (no file resolved: ffmpeg or libass look the family up themselves, `file` null), `fonts_dir` (`caption.py`: `--fonts-dir` holds the asked family, read with `fc-scan` among the folder's own files, not its subfolders, matched as libass matches a name: the family (name ID 1), or the full name of a TrueType face or the PostScript name of a CFF or Type 1 one. `file` names the folder's face in exactly the asked style (upright, weight 400, or 700 with `--bold`), or the face whose full or PostScript name was asked: libass takes such a face first, and an installed copy that ties is the same family and style, so the face drawn may be that installed copy. `file` is null, with a note, when the folder holds the family only in other styles (libass picks among those and the installed faces by its own scoring; not measured) or when the folder could not be read. A folder with no face of that name is reported as a run without `--fonts-dir` reports it, with `fonts_dir` still named (#531): `resolved` with `substituted: true` only when the file fontconfig picks is another family (an installed family resolves to its own file, `substituted: false`), `by_name` on Windows, where libass is given the family by name), `ass_styles` (`caption.py --ass`: the file's own styles name the fonts). `substituted: true` -- the file is not the asked family (a Windows machine without it gets a CJK system font or Arial; fontconfig answers every name) -- is also a `font_substituted` fallback |
+| `font_used` | `overlay.py --text`, `graphics.py`, `caption.py` burn mode, `grid.py --label auto` | the font face the text was drawn with: `{asked, file, family, how, substituted, via?, fonts_dir?}`. `file` and `family` name that one face: drawtext (`overlay.py`, `graphics.py`, `grid.py`) draws every glyph from it (a glyph it lacks is its missing-glyph box), while libass (`caption.py`) draws a glyph it lacks from another face, which is not recorded. `how`: `font_file` (the caller's file), `script` (picked to cover the text's script), `resolved` (the asked family resolved to a file by `fc-match` or the Windows Fonts folder; for libass, the file fontconfig picks for the family), `by_name` (no file resolved: ffmpeg or libass look the family up themselves, `file` null), `fonts_dir` (`caption.py`: `--fonts-dir` is searched for the asked family, read with `fc-scan` among the folder's own files, not its subfolders, only faces with `%{outline}` true are candidates (a missing or unreadable field names no file), matched as libass matches a name: the family (name ID 1), or the full name of a TrueType face or the PostScript name of a CFF or Type 1 one. `file` names the folder's face in exactly the asked style (upright, weight 400, or 700 with `--bold`), or the face whose full or PostScript name was asked: libass takes such a face first, and an installed copy that ties is the same family and style, so the face drawn may be that installed copy. `file` is null, with a note, when the folder holds the family only in other styles (libass picks among those and the installed faces by its own scoring; not measured) or when the folder could not be read. A literal miss also reports `file: null`, `how: fonts_dir` and the family as asked: libass may select a directory face through a fontconfig alias, so the face is not established (`substituted: false` is not a measured absence of substitution)), `ass_styles` (`caption.py --ass`: the file's own styles name the fonts). `substituted: true` -- the file is not the asked family (a Windows machine without it gets a CJK system font or Arial; fontconfig answers every name) -- is also a `font_substituted` fallback; `false` when the file is the asked family; `null` wherever `file` is null (no face was established, so nothing was measured: `by_name`, `ass_styles`, an unresolved `--fonts-dir`) |
 | `windows`, `windows_failed` | `cropdetect.py` | the sampled windows and how many ffmpeg could not decode (skipped; a `cropdetect_windows_failed` warning when above 0). Every window failing stays a `kind: ffmpeg` failure |
 | `drift_skipped_reason` | `sync.py --fix-drift` (top level for one SOURCE, and in each `sources` entry) | why the drift correction was not applied: `too_short` (no tail window far enough from the head) or `low_confidence` (the tail did not correlate); `null` when it was. Also a `drift_correction_skipped` entry under `diagnostics.skipped` |
 | `ass_shifted`, `ass_unshifted`, `ass_malformed` | `caption.py --ass` (inside `caption`) | with `--offset`: the Dialogue lines moved, and those whose timestamps could not be read (copied as they were); every run: Dialogue lines that could not be read (too few fields, an unreadable start/end) and are not counted as cues. A count above 0 is a warning |
@@ -1035,8 +1168,11 @@ An ffmpeg run that fails keeps `kind: ffmpeg` and exit code 1, and since 3.1.0 c
 `error.reason` and a `hint` when ffmpeg's own message names a cause a caller can act on
 (`_common.runner.FFMPEG_FAILURE_CLASSES`): `disk_full` ("No space left on device"),
 `encoder_missing` and `filter_missing` (`details.name`; the build lacks it, `doctor` says how to
-get one that has it), `input_incomplete` ("moov atom not found": a cut-off recording or an
-unfinished copy, which `--repair` cannot rebuild) and `input_unreadable`. After 3.8.4 an ffmpeg
+get one that has it), `input_incomplete` ("moov atom not found", "File ended prematurely", or
+MOV/MP4's offset-specific "partial file", even with exit 0; missing media cannot be rebuilt)
+and `input_unreadable`. Explicit copy repair still measures damage without this refusal and
+writes the available part for editing if the input's index survives.
+After 3.8.4 an ffmpeg
 command a tool runs through `run()` that names an encoder (`-c:v`/`-c:a`/`-c:s` and their
 spellings, after the last input, for a stream kind the output keeps: not one `-an`/`-vn`/`-sn`
 drops or no input file carries) or a filter (`-vf`, `-af`, `-filter:v`, `-filter:a`,
@@ -1086,7 +1222,7 @@ before, and, when `--json` was given, on stdout:
 ```json
 {"status": "failed", "exit_code": 1,
  "error": {"kind": "input | ffmpeg | output | missing_tool | timeout | verification | interrupted", "message": "...",
-           "code": "INPUT_INVALID | DEPENDENCY_MISSING | FFMPEG_EXECUTION_FAILED | OUTPUT_INVALID | TIMEOUT | VERIFICATION_FAILED | INTERNAL_ERROR",
+           "code": "INPUT_INVALID | DEPENDENCY_MISSING | FFMPEG_EXECUTION_FAILED | OUTPUT_INVALID | TIMEOUT | VERIFICATION_FAILED | INTERRUPTED | INTERNAL_ERROR",
            "retryable": false,
            "hint": "optional: what to change", "reason": "optional, on a refusal: a code from error_reasons",
            "details": {"path": "optional, with reason: the facts the message is written from"}},
@@ -1113,6 +1249,23 @@ preset fps, preset duration cap or `--max-mb` limit fails verification. The JSON
 reports the error on stderr. A failed loudness step is advisory for export and sets
 `verified: false` in JSON. Dry runs finish without post-export assertions.
 
+What a post-export check does when the written file does not match the request (#620), by
+property. A check fails (`verified: false`; `export.py` and `join.py --copy` also exit 1 with
+`kind: verification`, the file kept) when the property is one the caller named or the tool planned
+and it can state: the streams present, the video codec, a fixed frame rate, the frame size, a
+duration cap or `--max-mb`, a copy's length against the span its keyframes allow. It warns (a
+`notes` line or a `diagnostics.warnings` code, `verified` unchanged) when the file is what was
+planned but not what was asked: a copy's in or out moved more than 0.25 s from the request
+(`copy_drift_large`). A loudness miss is the one advisory step that still sets `verified: false`
+(`export.py`, exit 0).
+
+| Tool and mode | Duration is judged against | A miss |
+|---|---|---|
+| `cut.py` stream copy, one range or `--segments`/`--remove` of video | the sum of the keyframe-derived spans (`snapped_segments`), one frame plus the source's reorder depth per part (`copy_span`); a `--segments` total is also held to the request within `--tolerance` (`cut_total_duration`) | `verified: false`, exit 0, file kept (the file is valid and `--accurate` is named); a single copy past `--tolerance` of the request is still re-encoded before it is judged |
+| `cut.py` audio-only `--segments` copy | the requested length, within `--tolerance` (`cut_total_duration` only) | `verified: false`, exit 0, note |
+| `join.py --copy` | the clips' summed lengths, `0.05 s` per clip plus one frame, and every video packet counted | exit 1, `kind: verification`, `error.hint` drops `--copy` |
+| `export.py --preset copy` | the preset's own maximum only (a copy has no `--start`; `--duration S` ends on a packet at or after S and is not judged) | exit 1 only for a missing stream, codec or cap |
+
 `fit.py --duration` refuses an implicit speed factor above 1.15 or below 1/1.15
 with `error.reason: fit_method_required`. Choose `--method speed` to retime or
 `--method trim` to trim. For stretching, `--smooth blend` and `--smooth interpolate`
@@ -1125,8 +1278,8 @@ is checked when its duration can be read.
 A refusal also carries `error.reason`, a stable snake_case code for *why*
 (`contract --json` → `json_output.error_reasons` lists them: `output_exists`, `output_is_input`,
 `output_is_directory`, `output_dir_missing`, `output_dir_not_writable`, `output_locked`,
-`output_container_codecs` (a `.webm` output for an H.264/HEVC or AAC encode, which WebM cannot hold),
-`media_path_is_url` (`subfile,...:` included), `media_path_is_playlist` (an HLS, DASH, IMF or ffconcat playlist given as media, DASH and IMF told by content whatever the file is called), `media_path_has_line_break` (a path with a line break, which a concat list cannot hold),
+`output_container_codecs` (a `.webm` or `.mxf` output for an H.264/HEVC or AAC encode, which those containers cannot hold),
+`media_path_is_url` (`subfile,...:` included), `media_path_is_playlist` (an HLS, DASH, IMF or ffconcat playlist given as media, DASH and IMF told by content whatever the file is called), `media_path_has_line_break` (a path with a line break, which a concat list cannot hold), `path_outside_roots` (an input or output outside the directories `FFMPEG_SKILL_ROOTS` names, see [Invocation](#invocation)),
 `output_looks_like_option` (an output starting with `-`, other than `-` for stdout), `output_extension_missing` (a media output with no file extension, which leaves ffmpeg no container to choose), `output_extension_unknown` (a media output whose extension this ffmpeg build maps to no muxer, such as `out.xyz`, with no `-f`), `output_extension_unsupported` (a `.wma` output the run would encode into; `.wma` is written only as a stream copy of WMA sound), `output_extension_audio_only` (an audio-only extension such as `.wav` or `.m4a` for a run that writes a picture), `output_path_taken` (two files one run writes share a path), `media_path_not_a_file` (a FIFO or device as input), `input_is_directory`, `input_empty` (0 bytes), `input_not_media` (ffprobe cannot read it as media) and `input_permission_denied` (the file, or a directory on the way to it, is not readable by the user; a path that is not there stays "input not found"), `still_unreadable` (a file with an image name that ffmpeg cannot decode as one; for `sequence.py`, a frame of the sequence that does not decode, when its decode check completes; when the check cannot be made a note says so and the encode runs), `silence.py --timemap`'s `timemap_path_taken`, `join.py --copy`'s `join_copy_mismatch`,
 `render.py`'s `plan_*` reasons, `--codec av1`/`prores`'s `encoder_missing` and
 `encoder_list_unreadable`, and `--transcribe`'s `asr_engine_missing`, `no_speech`, `engine_failed`
@@ -1194,7 +1347,7 @@ negative or above 500000 s, read as 0, no limit; a negative or too-long `--timeo
 tool used to print to stderr only (emoji fallbacks, silent or short inputs, memory-heavy jobs,
 `--strip-dovi` without Dolby Vision, `render.py`'s frame-from-preset and `--normalize` defaults).
 `render.py`'s plan, check and cache records (`check_dry_run`, `check_output_unparsed`, `cache_entry_damaged`, ...),
-`export.py`'s `loudness_not_measured`, `loudness_outside_spec`, `colour_not_converted`, `size_over_limit` and `repair_incomplete`, `color.py`'s `legalize_residual`, `multicam.py`'s
+`export.py`'s `loudness_not_measured`, `loudness_outside_spec`, `colour_not_converted`, `size_over_limit` and `repair_incomplete`, `export.py` and `fit.py`'s `picture_small_in_frame`, `color.py`'s `legalize_residual`, `multicam.py`'s
 `camera_not_started`, `report.py`'s `report_section_missing` and `batch.py`'s cache records
 (`batch_cache_reset`, `batch_cache_output_changed`, ...) are listed there too. Every one of them
 still prints its stderr line; the record is additive.
@@ -1246,7 +1399,7 @@ name, `description` is the ToolSpec's own one-line description (unchanged from t
 CLI's `--help` first line), the order is the contract's sorted order, and `inputSchema` is
 `_contract.mcp_input_schema(ToolSpec)`. The structured-arguments note that explains how to
 call a tool (`_contract.MCP_STRUCTURED_NOTE`) is server-wide, not per-tool: it is sent once,
-in `initialize`'s `instructions` field, rather than appended to all 42 descriptions (1.20.0).
+in `initialize`'s `instructions` field, rather than appended to every description (1.20.0).
 `tools/call` maps structured arguments to
 argv with the ToolSpec's `mcp.positional` and `mcp.argument_exceptions`. A new
 public script, a removed one, or a changed parser therefore changes the MCP surface
@@ -1303,17 +1456,17 @@ but with `overwrite` it replaces an existing file at its output or plan path, wh
 count as an additive update. The hints are hints: a client must not treat them as a security
 boundary.
 
-### Default `tools/list` surface: core 12, opt-in for all 42
+### Default `tools/list` surface: core 12, opt-in for all 41
 
 By default `tools/list` returns only the core dozen in `_contract.MCP_CORE_TOOLS` (`render`,
 `look`, `caption`, `export`, `check`, `fit`, `cut`, `audio`, `loudness`, `graphics`, `silence`,
-`probe`) rather than all 42, so a session doesn't pay context for 30 schemas it is unlikely to ever call
+`probe`) rather than all 41, so a session doesn't pay context for 29 schemas it is unlikely to ever call
 directly -- the set is the tools eval iterations 17-20's ground-truth `expect` lists actually name
-most often across the corpus in `evals/agent_prompts*.json`. Every tool -- including the other 30
--- is still callable by name through `tools/call` regardless of what `tools/list` advertised; the
-contract (`ffmpeg-skill contract --json`) still describes all 42 unconditionally. Set
+most often across the corpus in `evals/agent_prompts*.json`. Every tool -- including the other 29
+and the `crop` alias -- is still callable by name through `tools/call` regardless of what `tools/list` advertised; the
+contract (`ffmpeg-skill contract --json`) still describes all 41 and the alias unconditionally. Set
 `FFMPEG_SKILL_MCP_FULL=1` (anything but "" or `0`) in the server's environment to make `tools/list`
-return all 42, as every version before 1.18.3 did.
+return all 41 (every tool but an alias), as every version before 1.18.3 returned every tool.
 
 Set `FFMPEG_SKILL_MCP_TOOLS=probe,cut,fit,export,check` to advertise a named subset.
 The server trims whitespace, ignores duplicate names and preserves contract order.
@@ -1368,3 +1521,58 @@ ffmpeg-skill contains no agent-specific code.
 - `tests/test_contract.py`: schema, consistency (scripts = MCP = installer), MCP inputSchema derived from the contract (equality, determinism, drift, round trips), dry-run, JSON shapes, verification policy, real-media run
 - `evals/contract/`: questions an agent must answer from the contract alone, with the expected answers checked against the live contract
 - `tests/release_check.sh`: runs the contract from the packed and installed copies before a release
+
+### Pacing profiles and the independent master gate
+
+```sh
+python3 scripts/silence.py reference-a.mp4 --extract-profile --references reference-b.mov -o editor.json
+python3 scripts/silence.py interview.mp4 --profile editor.json --protect-ranges keep.json --dry-run
+python3 scripts/silence.py interview.mp4 --profile editor.json --protect-ranges keep.json -o tight.mkv
+python3 scripts/verify.py tight.mkv --source interview.mp4 --profile editor.json --protect-ranges keep.json --json
+```
+
+The profile file is a standalone `pacing-profile@1` object. Standard output includes it under
+`profile`. For a preset, replace the path with `sns-short`, `youtube-talk` or `podcast-natural`.
+Their target/maximum interior pauses are 90/180, 240/400 and 500/950 ms respectively.
+`keep.json` is an array such as `[{"start_ms":1240,"end_ms":1510,"reason":"breath before answer"}]`.
+Times always refer to the original input. Use the same ranges to allow intentional long pauses
+during verification. A dry run decodes media, returns the full cut plan and leaves the destination untouched.
+To save the reviewed cuts for execution, use
+`silence.py interview.mp4 --profile editor.json -o tight.mkv --plan edit.json`, then
+`render.py edit.json`. Replay checks the input fingerprints and the regenerated frame/sample map.
+The apply report includes exclusive frame/sample ranges, durations before and after editing, time
+saved, removal count and candidates for human review. Verification recomputes the plan from the
+source rather than trusting the apply report. Apply runs this independent gate on a staged master before publishing it. A failed gate exits nonzero and leaves the destination untouched.
+
+Analysis uses per-channel RMS in 10 ms windows after a speech-band filter, using the loudest
+channel. The floor is the 10th percentile, bounded at −120 dBFS. The threshold is the floor
+plus an offset estimated as one third of the gap from the floor to the 75th-percentile RMS, bounded to 6–18 dB (12 dB in the presets). The threshold is capped at −20 dBFS. Interior pauses supply the target median and maximum
+p95. Each reference has equal weight: the final value is the median of the per-reference
+estimates. The profile retains their medians, p95s, and ranges. Missing pauses fall back to
+the talk policy and are labelled in `probe_meta.fallback_fields`. Continuous sound/high room
+tone can resemble a music bed. The reasons and low confidence flag qualify the estimates.
+`scdet` and integrated loudness are descriptive measurements. Unmeasurable loudness is null.
+Removed source material, original join processing and asymmetric speech margins cannot be
+observed in a finished reference. The profile identifies its policy fields, including the
+one-third/two-thirds padding split. Editing does not normalize gain or introduce scene cuts.
+
+The edit accepts one video and one audio stream. Times are relative to the first picture.
+Common nonzero timestamps are rebased; earlier audio is trimmed and later audio padded on
+that clock. Verification stages FFV1 + 32-bit PCM in Matroska. Request `.mkv` to keep that
+master or `.mp4` for H.264/AAC delivery. Before publication the MP4 is checked for codecs,
+dimensions, frame count and presentation times, channel count, sample rate and A/V duration.
+Standalone MP4 verification reconstructs the master and compares decoded content with a
+fresh delivery encode; use the same FFmpeg build and encoder for this check.
+Measurements use temporary disk for decoded PCM.
+Picture cuts snap inside detected silence on actual presentation timestamps, including VFR.
+Short speech islands are kept. `merge_gap_below_ms` suppresses a neighboring removal when a
+merge would swallow speech. The target padding is distributed according to the before/after
+ratio. Frame granularity can prevent a requested silence limit; the gate reports the failure.
+
+A zero-cross shift moves both audio boundaries by the same number of samples, minimizing the
+worst channel jump within the search radius and preferring zero crossings on ties.
+Micro-fades act on each side of internal joins only. The gate compares decoded frames and
+PCM, measures silence and the loudest adjacent-sample change within ±2 ms of every join,
+checks individual frame timestamps and the audio sample clock (1.01 ms container tolerance).
+`max_boundary_sample_delta` uses full-scale units (opposite rails differ by approximately 2).
+The click check is conservative and may flag a real transient. Review it before delivery.

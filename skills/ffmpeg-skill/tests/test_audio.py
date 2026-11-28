@@ -47,6 +47,33 @@ class AudioTests(MediaFixtures):
         self.assertNotIn("afftdn", chain("--voice", "light"))
         self.assertEqual(chain("--voice", "medium", "--denoise"), chain("--voice", "medium"))
 
+    def test_selected_channel_stereo_keeps_equal_power_on_both_sides(self):
+        import struct
+        import wave
+
+        rate = 48000
+        tone = [round(8000 * math.sin(2 * math.pi * 440 * n / rate)) for n in range(rate)]
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            for channel in (0, 1):
+                with self.subTest(channel=channel):
+                    src = Path(tmp) / f"good_{channel}.wav"
+                    out = Path(tmp) / f"dual_{channel}.wav"
+                    with wave.open(str(src), "wb") as wav:
+                        wav.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+                        pairs = ((value, 0) if channel == 0 else (0, value) for value in tone)
+                        wav.writeframes(b"".join(struct.pack("<hh", *pair) for pair in pairs))
+                    doc = json.loads(script("audio.py", src, "--channel", str(channel), "--stereo",
+                                            "-o", out, "--json").stdout)
+                    self.assertTrue(doc["verified"])
+                    stream = probe(str(out))["audio"]
+                    self.assertEqual((stream["channels"], int(stream["sample_rate"])), (2, rate))
+                    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(out),
+                                                   "-c:a", "pcm_s16le", "-f", "s16le", "-"])
+                    self.assertEqual(len(raw), 4 * len(tone))
+                    for sample, (left, right) in zip(tone, struct.iter_unpack("<hh", raw)):
+                        self.assertEqual(left, right)
+                        self.assertAlmostEqual(left, sample / math.sqrt(2), delta=1)
+
     def test_waveform_style_default(self):
         out = OUT / "waveform1.mp4"
         script("waveform.py", self.src, "--width", "640", "--height", "360", "-o", out)
@@ -314,6 +341,23 @@ class AudioTests(MediaFixtures):
         self.assertEqual(probe(str(out))["video"]["codec"], "h264", "video stream copied")
         self.assertTrue(_is_faststart(out), "audio.py's keep_video branch must write +faststart")
 
+    def test_the_picture_stays_stream_0_and_a_multichannel_a_roll_keeps_its_channels(self):
+        """#470: audio.py --voice wrote the sound as stream 0 and the picture as stream 1 (a player
+        or an NLE that takes the first stream as the picture took the sound); and broll.py
+        --audio b|mix folded a 5.1 A-roll to stereo with verified: true and nothing said."""
+        out = OUT / "audio_order.mp4"
+        script("audio.py", self.src, "--voice", "light", "-o", out, "--overwrite")
+        kinds = sh("ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", out).stdout.split()
+        self.assertEqual(kinds[:2], ["video", "audio"])
+        a51 = OUT / "broll_a51.mp4"
+        sh("ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=25:d=3", "-f", "lavfi",
+           "-i", "sine=d=3", "-filter_complex", "[1:a]pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0[a]", "-map", "0:v", "-map", "[a]",
+           "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", a51)
+        for mode, src, want in (("b", a51, 6), ("mix", a51, 6), ("mix", self.src, 2)):
+            out = OUT / f"broll_layout_{mode}.mp4"
+            script("broll.py", src, "--insert", self.src, "--at", "1", "--duration", "1", "--audio", mode, "-o", out, "--overwrite")
+            self.assertEqual(probe(str(out))["audio"]["channels"], want, (mode, str(src)))
+
     def test_audio_downmix_voice_and_ducking(self):
         out = OUT / "downmix.mp4"
         script("audio.py", self.surround, "--downmix", "--voice", "-o", out)
@@ -388,6 +432,38 @@ class AudioTests(MediaFixtures):
                                 "-o", out, "--json", expect_fail=True).stdout)
         self.assertEqual(doc["error"]["kind"], "input")
         self.assertIn("--duck-release", doc["error"]["message"])
+
+    def test_a_duck_under_a_key_longer_than_its_bed_lasts_to_the_beds_end_on_every_run(self):
+        """#671: since FFmpeg 7 the CLI reads each input on its own thread, and sidechaingate
+        forwards the EOF of its first input (the bed) without draining the key, so a bed shorter
+        than the speech lost the gate's tail: the duck lifted at a random point (3.5 to 5.0 s for a
+        5 s bed) and the output differed from run to run. The gated copy is padded, so it never ends
+        before the key, and the mix after it ends with the dry bed."""
+        import hashlib
+        key, bed, out = OUT / "duck671_key.wav", OUT / "duck671_bed.wav", OUT / "duck671.wav"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", r"aevalsrc=0.1*sin(2*PI*1000*t)*between(t\,3\,13)"
+           r"|0.1*sin(2*PI*1000*t)*between(t\,3\,13):s=44100:d=16", "-c:a", "pcm_s16le", key)
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:d=5:sample_rate=44100", "-af", "volume=0.2",
+           "-ac", "1", "-c:a", "pcm_s16le", bed)
+        flags = ("--music", bed, "--music-volume", "0", "--duck", "--duck-amount", "18", "--duck-threshold", "-40",
+                 "--overwrite", "-o", out)
+        graph, _ = self._audio_filters(key, *flags)
+        self.assertIn("apad[mwet]", graph, "the gated copy of the bed is padded, so it cannot end before the key")
+        self.assertIn("amix=inputs=2:duration=first:normalize=0[ducked]", graph, "and the mix ends with the dry bed")
+
+        def bed_db(start, length):  # the bed's own 440 Hz, not the 1 kHz key
+            proc = sh("ffmpeg", "-hide_banner", "-nostdin", "-ss", str(start), "-t", str(length), "-i", str(out), "-af",
+                      "bandpass=f=440:width_type=h:w=30,astats=measure_overall=RMS_level:measure_perchannel=none", "-f", "null", "-")
+            return float(re.search(r"RMS level dB: (-?[0-9.]+)", proc.stderr).group(1))
+
+        hashes = set()
+        for run in range(6):
+            script("audio.py", key, *flags)
+            hashes.add(hashlib.md5(out.read_bytes()).hexdigest())
+            with self.subTest(run=run):
+                # still ducked 18 dB down in the last second of the bed, as it was at its start
+                self.assertLess(bed_db(4.0, 0.9) - bed_db(1.0, 1.0), -12.0)
+        self.assertEqual(len(hashes), 1, "the same command writes the same file every run")
 
     def test_audio_stereo_widen_needs_a_real_stereo_source(self):
         """1.13: widening scales the side signal (L-R). Duplicating a mono track to two channels
@@ -468,6 +544,38 @@ class AudioTests(MediaFixtures):
         self.assertTrue(data["audio"]["effects"])
         script("audio.py", self.src, "--effects", self.mic, "--effects-volume", "-20", "-o", out)
         self.assertClose(probe(str(out))["duration"], 12.0, 0.2)
+
+    def test_broadcast_jp_delivery_checked_independently(self):
+        def checks(path):
+            # The WAV has no broadcast picture. Inspect the two audio verdicts independently.
+            result = script("check.py", path, "--platform", "broadcast", "--lufs", "-24",
+                            "--tp", "-1", "--json", expect_fail=True)
+            return {row["check"]: row for row in json.loads(result.stdout)["checks"]}
+
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            src = Path(tmp) / "tone.wav"
+            sh("ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=4", src)
+            writer = json.loads(script("loudness.py", src, "--versions", "broadcast-jp", "--json").stdout)
+            self.assertTrue(writer["verified"])
+            version = writer["versions"][0]
+            master = version["output"]
+            rows = checks(master)
+            for name, measurement in (("loudness", "input_i"), ("true peak", "input_tp")):
+                self.assertEqual(rows[name]["status"], "PASS")
+                self.assertAlmostEqual(float(rows[name]["value"].split()[0]),
+                                       float(version["result"][measurement]), delta=0.11)
+            for name, filters, expected in (
+                ("too_loud", "volume=4dB", ("FAIL", "PASS")),
+                ("peak", r"aeval=if(eq(n\,48000)\,0.99\,val(0))", ("PASS", "FAIL")),
+                ("short", "atrim=duration=0.1", ("WARN", "PASS")),
+            ):
+                with self.subTest(case=name):
+                    changed = Path(tmp) / f"{name}.wav"
+                    sh("ffmpeg", "-v", "error", "-i", master, "-af", filters, changed)
+                    measured = checks(changed)
+                    self.assertEqual((measured["loudness"]["status"], measured["true peak"]["status"]), expected)
+                    if name == "short":
+                        self.assertIn("could not measure", measured["loudness"]["value"])
 
     def test_loudness_versions_writes_one_measured_file_per_target(self):
         """#421: one master, several deliveries; each is normalised from the master and measured
@@ -939,6 +1047,7 @@ class AudiogramTests(MediaFixtures):
     # the output are substituted; every other argument, and their order, is the pin.
     WAVEFORM_1_15_1 = [
         "{ffmpeg}", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-protocol_whitelist", "file",  # since #572, on every input; the one change to the pin
         "-i", "{input}",
         "-filter_complex",
         "color=c=black:s=640x360:r=25[bg];[0:a:0]showwaves=s=640x360:mode=line:rate=25:"
@@ -1984,6 +2093,143 @@ class SilentOutputLoudnessTests(unittest.TestCase):
                 self.assertIn(why, step["reason"])
                 self.assertNotIn("lufs", step, "no number stands for a reading that was not made")
                 self.assertFalse(doc["verified"], doc)
+
+
+class AudioTracksTests(unittest.TestCase):
+    """audio.py --track: several audio streams in one file, each with a name and a language (#420)."""
+
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which("ffmpeg"):
+            raise unittest.SkipTest("ffmpeg not on PATH")
+        cls.dir = OUT / "audio_tracks"
+        cls.dir.mkdir(parents=True, exist_ok=True)
+
+        def make(name, tone, seconds, layout, rate=48000):
+            path = cls.dir / name
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+               f"sine=f={tone}:d={seconds}:sample_rate={rate},aformat=channel_layouts={layout}", "-c:a", "pcm_s16le", path)
+            return path
+        # a 3 s picture with a stereo sound, a mono stem of 2 s at 44.1 kHz and a 5.1 stem of 4 s
+        cls.pic = cls.dir / "pic.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=25:d=3", "-f", "lavfi", "-i",
+           "sine=f=440:d=3:sample_rate=48000,aformat=channel_layouts=stereo", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", cls.pic)
+        cls.mono = make("mono.wav", 660, 2, "mono", 44100)
+        cls.six = make("six.wav", 880, 4, "5.1")
+        cls.labels = ("--track-name", "Dialogue", "--track-name", "Music", "--track-name", "FX",
+                      "--track-lang", "eng", "--track-lang", "jpn", "--track-lang", "fra")
+
+    def streams(self, path):
+        doc = json.loads(sh("ffprobe", "-v", "error", "-select_streams", "a", "-show_entries",
+                            "stream=index,codec_name,channels,sample_rate:stream_tags=language,title,handler_name",
+                            "-of", "json", path).stdout)["streams"]
+        return [(s["codec_name"], s["channels"], s["sample_rate"], s["tags"].get("language"),
+                 s["tags"].get("title") or s["tags"].get("handler_name")) for s in doc]
+
+    def test_three_tracks_keep_their_channels_lengths_names_and_languages_in_mov_and_mkv(self):
+        """A stereo sound, a mono stem and a 5.1 stem become three audio streams in the order given, each
+        with its own layout and rate, name and language; the tracks are not padded or trimmed to each other."""
+        for ext in (".mov", ".mkv"):
+            with self.subTest(ext):
+                out = self.dir / f"stems{ext}"
+                doc = json.loads(script("audio.py", self.pic, "--track", self.mono, "--track", self.six, *self.labels,
+                                        "-o", out, "--json").stdout)
+                self.assertEqual(self.streams(out), [("pcm_s24le", 2, "48000", "eng", "Dialogue"),
+                                                     ("pcm_s24le", 1, "44100", "jpn", "Music"),
+                                                     ("pcm_s24le", 6, "48000", "fra", "FX")])
+                self.assertTrue(doc["verified"], doc["verification"])
+                self.assertEqual([(t["index"], t["file"], t["title"], t["language"], t["channels"]) for t in doc["tracks"]],
+                                 [(0, str(self.pic), "Dialogue", "eng", 2), (1, str(self.mono), "Music", "jpn", 1),
+                                  (2, str(self.six), "FX", "fra", 6)])
+                self.assertEqual([round(t["duration"]) for t in doc["tracks"]], [3, 2, 4], "each track keeps its own length")
+                steps = {s["step"]: s for s in doc["verification"]}
+                self.assertTrue(steps["track_tags"]["ok"] and steps["streams"]["ok"], steps)
+                self.assertEqual(steps["streams"]["expected_count"], {"video": 1, "audio": 3})
+                self.assertEqual(probe(str(out))["video"]["codec"], "h264", "the picture is copied")
+                longer = [w for w in doc["diagnostics"]["warnings"] if w["code"] == "track_longer_than_picture"]
+                self.assertEqual([w["tracks"] for w in longer], [[2]], "the 4 s stem runs past the 3 s picture; the 2 s one does not")
+
+    def test_an_mp4_holds_the_tracks_as_aac_and_a_track_may_stay_unnamed(self):
+        """Also the second spellings, --track-title and --track-language."""
+        out = self.dir / "stems.mp4"
+        doc = json.loads(script("audio.py", self.pic, "--track", self.mono, "--track-title", "", "--track-title", "Music",
+                                "--track-language", "eng", "--bitrate", "128k", "-o", out, "--json").stdout)
+        got = self.streams(out)
+        self.assertEqual([g[0] for g in got], ["aac", "aac"])
+        self.assertEqual((got[0][3], got[1][3:]), ("eng", ("und", "Music")), got)
+        self.assertEqual(doc["tracks"][0]["title"], None, "a name that was not asked for is not reported from the handler's default")
+        self.assertTrue(doc["verified"], doc["verification"])
+
+    def test_a_track_that_a_container_did_not_keep_fails_the_tags_step(self):
+        """QuickTime has no code for `zxx`: the .mov reads back with no language, and the result says so."""
+        out = self.dir / "zxx.mov"
+        doc = json.loads(script("audio.py", self.pic, "--track", self.mono, "--track-lang", "eng", "--track-lang", "zxx",
+                                "-o", out, "--json").stdout)
+        step = next(s for s in doc["verification"] if s["step"] == "track_tags")
+        self.assertFalse(step["ok"], step)
+        self.assertEqual(doc["tracks"][1]["language"], "und", "no language tag reads as ISO 639's undetermined")
+        self.assertFalse(doc["verified"])
+        # `und` itself is what MOV writes as no tag: asked for, it verifies
+        doc = json.loads(script("audio.py", self.pic, "--track", self.mono, "--track-lang", "eng", "--track-lang", "und",
+                                "-o", out, "--overwrite", "--json").stdout)
+        self.assertTrue(doc["verified"], doc["verification"])
+
+    def test_an_audio_input_and_a_picture_with_no_sound_take_tracks_too(self):
+        out = self.dir / "from_wav.mkv"
+        doc = json.loads(script("audio.py", self.mono, "--track", self.six, "--track-name", "A", "--track-name", "B", "-o", out,
+                                "--json").stdout)
+        self.assertEqual([g[1] for g in self.streams(out)], [1, 6])
+        self.assertFalse(doc["video"])
+        silent = self.dir / "silent.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-i", self.pic, "-an", "-c:v", "copy", silent)
+        doc = json.loads(script("audio.py", silent, "--track", self.six, "--track-name", "Only", "-o", self.dir / "silent.mov",
+                                "--json").stdout)
+        self.assertEqual([(t["index"], t["file"], t["title"]) for t in doc["tracks"]], [(0, str(self.six), "Only")])
+
+    def test_track_refusals_name_their_reason_and_run_under_a_dry_run(self):
+        base = ("audio.py", self.pic, "--track", self.mono, "--dry-run", "--json")
+        mov = self.dir / "x.mov"
+        for flags, reason in ((("-o", self.dir / "x.wav"), "track_container"),
+                              (("-o", self.dir / "x.mxf"), "track_container"),
+                              (("-o", mov, "--voice"), "track_rebuilds_sound"),
+                              (("-o", mov, "--sample-rate", "48000"), "track_rebuilds_sound"),
+                              (("-o", mov, "--music", self.mono), "track_rebuilds_sound"),
+                              (("-o", mov, "--track-name", "a", "--track-name", "b", "--track-name", "c"), "track_labels"),
+                              (("-o", mov, "--track-lang", "eng", "--track-lang", "eng", "--track-lang", "eng"), "track_labels"),
+                              (("-o", mov, "--track-lang", "en"), "track_language"),
+                              (("-o", mov, "--track-lang", "ENG"), "track_language")):
+            with self.subTest(flags):
+                proc = script(*base, *flags, expect_fail=True)
+                self.assertEqual(json.loads(proc.stdout)["error"]["reason"], reason, proc.stdout)
+        self.assertIn("--bitrate", script(*base, "-o", mov, "--bitrate", "128k", expect_fail=True).stderr)
+        proc = script("audio.py", self.pic, "--track-name", "a", "-o", mov, "--dry-run", expect_fail=True)
+        self.assertIn("--track is off", proc.stderr)
+
+    def test_a_track_file_is_checked_and_the_output_may_not_be_one(self):
+        taken = self.dir / "taken.mov"
+        shutil.copyfile(self.six, taken)  # the guard compares the files, not what they hold
+        proc = script("audio.py", self.pic, "--track", taken, "-o", taken, "--dry-run", "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["reason"], "output_is_input")
+        proc = script("audio.py", self.pic, "--track", self.dir, "-o", self.dir / "d.mov", "--dry-run", "--json", expect_fail=True)
+        self.assertEqual(json.loads(proc.stdout)["error"]["kind"], "input")
+        picture_only = self.dir / "picture_only.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-i", self.pic, "-an", "-c:v", "copy", picture_only)
+        proc = script("audio.py", self.pic, "--track", picture_only, "-o", self.dir / "d.mov", "--json", expect_fail=True)
+        self.assertIn("no audio stream", proc.stdout)
+
+    def test_a_dry_run_lists_the_tracks_and_writes_nothing(self):
+        out = self.dir / "planned.mov"
+        out.unlink(missing_ok=True)
+        doc = json.loads(script("audio.py", self.pic, "--track", self.mono, "--track", self.six, *self.labels, "-o", out,
+                                "--dry-run", "--json").stdout)
+        self.assertFalse(out.exists())
+        self.assertEqual([(t["index"], t["title"], t["language"], t["channels"], t["duration"]) for t in doc["tracks"]],
+                         [(0, "Dialogue", "eng", None, None), (1, "Music", "jpn", None, None), (2, "FX", "fra", None, None)])
+        command = doc["commands"][-1]
+        for needle in ("-map 0:v:0", "-map 0:a:0", "-map 1:a:0", "-map 2:a:0", "-c:a pcm_s24le", "-metadata:s:a:2 language=fra"):
+            self.assertIn(needle, command)
+        self.assertNotIn("-filter_complex", command)
 
 
 if __name__ == "__main__":

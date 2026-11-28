@@ -38,6 +38,7 @@ from _platforms import PLATFORMS, PLATFORM_CHOICES, safe_margins_px, resolve as 
 from _common import still_input_args  # noqa: E402
 from _common import STATE, script_font_for_text, drawtext_clean, drawtext_line_metrics, drawtext_text_opts, drawtext_draws_newline_glyph, is_multiline, needs_shaping, LANGUAGE_NAMES, has_emoji, detect_script, emoji_clusters, load_brand, drawn_chain, label_chain, layer_base_chain, matrix_chain, overlay_format, range_chain, rgb_chain_to_bt709, video_args, add_common, apply_common, emit, aac_args, cfr_args, cfr_filter, cfr_at_input, with_cfr, default_output, die, escape_drawtext, ffmpeg_base, info, probe, run_keeping_subtitles, validate_color, X264_PRESETS, time_arg, fmt_secs
 from _common.emit import note, warn
+from _common.placement import measure_placement
 from _common.color import is_rgb
 from _common.decision import length_output_t, window_expr, windowed_overlay_x
 from _common.alpha import (add_alpha_args, audio_line, check_alpha_args, decoder_args_for, default_ext, finish_chain,
@@ -326,23 +327,19 @@ def main() -> int:
     txt.add_argument("--font", default="DejaVu Sans", help="fontconfig font name")
     txt.add_argument("--font-file", help="explicit .ttf/.otf/.ttc path (use this for CJK fonts)")
     txt.add_argument("--font-size", type=int, default=42, help="text size in px, 1..2000 (default 42)")
-    txt.add_argument("--font-color", default="white")
+    txt.add_argument("--font-color", default="white", help="text colour (default white)")
     txt.add_argument("--border", type=int, default=2, help="text outline width (default 2)")
-    txt.add_argument("--border-color", default="black")
+    txt.add_argument("--border-color", default="black", help="text outline colour (default black)")
     txt.add_argument("--box", action="store_true", help="draw a translucent box behind the text")
     emo = ap.add_argument_group("emoji (1.15)")
     emo.add_argument("--emoji", choices=["auto", "color", "png", "mono", "none"], default="auto",
                      help="how emoji in --text are drawn. overlay.py draws through drawtext, which cannot load "
                           "a colour emoji font at all, so only 'mono'/'none' render here -- 'png'/'color' name "
                           "caption.py/graphics.py instead")
-    emo.add_argument("--emoji-assets", metavar="DIR", help="directory of emoji PNGs named by code point "
-                                                           "(used by caption.py/graphics.py; overlay.py has no PNG route)")
-    emo.add_argument("--emoji-scale", type=float, default=1.0, help="emoji box as a multiple of the font size")
-    emo.add_argument("--emoji-max", type=int, default=60, help="most emoji overlays one run may build")
-    txt.add_argument("--box-color", default="black@0.5")
+    txt.add_argument("--box-color", default="black@0.5", help="colour of the --box behind the text, optionally @alpha (default black@0.5)")
     enc = ap.add_argument_group("encoding")
     enc.set_defaults(crf=18)  # --quality's default (the --crf alias was removed in 2.0)
-    enc.add_argument("--preset", default="medium", choices=X264_PRESETS)
+    enc.add_argument("--preset", default="medium", choices=X264_PRESETS, help="x264 preset")
     add_alpha_args(ap)
     add_common(ap)
     args = ap.parse_args()
@@ -464,8 +461,6 @@ def main() -> int:
         # verified: true; --place already refuses the same case
         die(f"--start {start:g} is at or after the end of the video ({main_len:.3f} s): nothing would be drawn",
             hint="give a --start inside the clip")
-    if not 0 <= args.opacity <= 1:
-        die("--opacity must be within 0..1")
     # A190: a size of 0 or below drew nothing (--font-size -10 completed, verified: true, with no
     # text in the picture; --scale -1 is ffmpeg's "keep the size") and a negative fade was no fade
     if args.scale is not None and args.scale < 1:
@@ -485,8 +480,6 @@ def main() -> int:
     validate_color(args.box_color, "--box-color")
     if not 0 < args.chromakey_similarity <= 1:
         die("--chromakey-similarity must be within (0, 1]")
-    if not 0 <= args.chromakey_blend <= 1:
-        die("--chromakey-blend must be within 0..1")
     if args.place and not args.video:
         die("--place needs --video")
     if args.place and (args.start or args.end or args.fade):
@@ -759,6 +752,13 @@ def main() -> int:
         result = probe(output, role="output")
         info(f"wrote {output} ({fmt_secs(result['duration'])})")
     extra = {"dropped_non_av_streams": dropped_streams, **({"font_used": font_used} if args.text else {})}
+    if not STATE.dry_run:
+        # one instant: the position is fixed, so the box is the same wherever the layer is on
+        # screen -- the end of its fade-in (halfway when the window is shorter), or its first
+        # placed piece; a moving or keyed --video covers what its frame at that instant does
+        s0 = start or 0.0
+        at = placements[0][2] if args.video and placements else s0 + args.fade
+        extra["placement"] = measure_placement(cmd, meta, result["video"], [min(at, (s0 + end) / 2) if end else at])
     # a layer adds coverage: with --keep-alpha the written alpha is at or above the main input's in
     # every frame; without it, an output that lost the main input's used alpha fails the `alpha` step
     alpha_report(args, alpha_codec, src_alpha, output, extra, composite=True)

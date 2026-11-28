@@ -4,10 +4,10 @@
 Wraps FFmpeg's cropdetect filter: it samples frames, finds the largest
 non-black rectangle common to (recent) frames, and reports it. This is a
 measurement only -- it writes no file. Feed the reported {x, y, width,
-height} to crop.py to actually remove the bars:
+height} to fit.py --rect W:H:X:Y to actually remove the bars:
 
   python3 cropdetect.py input.mp4
-  python3 crop.py input.mp4 --x 0 --y 140 --width 1920 --height 800
+  python3 fit.py input.mp4 --rect 1920:800:0:140
 
 Distinct from fit.py --fit crop, which crops to a *target aspect ratio* it
 computes itself (no black-bar detection involved) -- this tool instead
@@ -140,7 +140,7 @@ def motion_centre(path: str, seconds: float, samples: int, duration: float, sw: 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("input")
-    ap.add_argument("--seconds", type=float, default=10.0, help="total duration in seconds of the footage sampled across the file (default 10)")
+    ap.add_argument("--duration", "--seconds", dest="seconds", type=float, default=10.0, help="total duration in seconds of the footage sampled across the file (default 10)")
     ap.add_argument("--samples", type=int, default=5, help="number of windows spread across the file, 1..100 (default 5)")
     ap.add_argument("--limit", type=float, default=0.0941176, help="black-pixel threshold, 0..1 (default ~0.094, cropdetect's own default)")
     ap.add_argument("--round", type=int, default=16, dest="round_to", help="a detected crop's width/height are rounded down to a multiple of this (default 16); a picture that reaches every edge is reported as the whole frame, unrounded")
@@ -154,8 +154,6 @@ def main() -> int:
 
     if args.seconds <= 0:
         die(f"--seconds must be > 0, got {args.seconds:g}")
-    if not 0 <= args.limit <= 1:
-        die(f"--limit must be 0..1, got {args.limit:g}")
     if args.round_to <= 0:
         die(f"--round must be > 0, got {args.round_to}")
 
@@ -198,7 +196,7 @@ def main() -> int:
             info(f"no bars detected: full {sw}x{sh} frame is already content")
         else:
             info(f"detected crop={w}:{h}:{x}:{y} (source {sw}x{sh}, confidence {result['confidence']:.0%}) -- "
-                 f"crop.py {args.input} --x {x} --y {y} --width {w} --height {h}")
+                 f"fit.py {args.input} --rect {w}:{h}:{x}:{y}")
 
     if args.motion_centre:
         centre = motion_centre(args.input, args.seconds, args.samples, duration, sw, sh)

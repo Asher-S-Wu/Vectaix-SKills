@@ -33,7 +33,7 @@ probe_mod = sys.modules["_common.probe"]  # the module (the package re-exports p
 sys.path.insert(0, str(SCRIPTS))
 import cut  # noqa: E402
 
-DIR = OUT / "cut_copy"
+DIR = OUT.sub("cut_copy")
 FPS = 30
 W, H = 64, 36
 
@@ -1384,6 +1384,53 @@ class CutJoinTests(unittest.TestCase):
         self.assertIn(f"trim=start={a - half:.6f}:end={b - half:.6f},setpts=PTS-{a:.6f}/TB", graph)
         self.assertIn(f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-{a:.6f}/TB", graph)
         self.assertEqual(cmd[cmd.index("-r") + 1], "30000/1001")
+
+    def test_a_time_given_in_milliseconds_is_read_back_to_its_frame(self):
+        """#653, velisa/timebase@1 TB-3: frame 57 of 30000/1001 starts at 1.9019 s, and "1.902" is
+        that frame written to the millisecond. A start there keeps it and an end there leaves it
+        out, as 1.9019 does, and the result still says what was asked."""
+        # the shared helper is not what moves it: fit.py and the other tools that cut on a frame
+        # read a length such as 1.0014 as the frame after it, as before
+        self.assertEqual(decision.grid_at_or_after(1.902, 0.0, 30000 / 1001), 58 * 1001 / 30000)
+        src = DIR / "ntsc.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30000/1001:d=4",
+           "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", src)
+        for flag, exact, millis in (("--start", "1.9019", "1.902"), ("--end", "1.9019", "1.902")):
+            counts = []
+            for value in (exact, millis):
+                out = DIR / "ntsc_ms.mp4"
+                extra = ("--end", "3") if flag == "--start" else ("--start", "0")
+                cut_json(src, flag, value, *extra, "--accurate", "--overwrite", "-o", out)
+                counts.append(len(frame_pts(out)))
+            self.assertEqual(counts[0], counts[1], f"{flag} {millis} is the frame {flag} {exact} is")
+        # consecutive frames 57 and 58 written as 1.902 and 1.935: the second rounds DOWN, and is still the
+        # frame it reads back to, so the cut is the one frame and not a sub-frame refusal
+        out = DIR / "ntsc_ms.mp4"
+        doc = cut_json(src, "--start", "1.902", "--end", "1.935", "--accurate", "--overwrite", "-o", out)
+        self.assertEqual(len(frame_pts(out)), 1)
+        self.assertEqual((doc["requested_start"], doc["requested_end"]), (1.902, 1.935))
+        # a time that is not within half a millisecond of a frame is not moved: still a sub-frame cut, refused
+        proc = script("cut.py", src, "--start", "1.9", "--end", "1.92", "--accurate", "--overwrite", "-o", out, expect_fail=True)
+        self.assertIn("shorter than one frame", proc.stderr)
+
+    def test_a_position_given_in_milliseconds_is_its_frame_in_the_tools_that_take_one(self):
+        """The siblings of #653: freeze.py --at, broll.py --at and a speedramp.py segment bound read
+        1.902 as the frame after the one at 1.9019 (30000/1001), so the hold, the cutaway and the
+        speed change each began a frame late. The same command is built for the millisecond time
+        as for the exact one, and a time half a frame away is left alone."""
+        src = DIR / "ntsc_av.mp4"
+        sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30000/1001:d=4", "-f", "lavfi", "-i", "sine=d=4",
+           "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", src)
+        graph = lambda tool, *argv: json.loads(script(tool, src, *argv, "--dry-run", "--json", "-o", DIR / "ms_out.mp4").stdout)["commands"][-1]
+        for tool, argv in (("freeze.py", lambda t: ("--at", t, "--hold", "1")),
+                           ("broll.py", lambda t: ("--insert", src, "--at", t, "--end", "3")),
+                           ("speedramp.py", lambda t: ("--segment", f"0-{t}:1.0", "--segment", f"{t}-4:2.0"))):
+            self.assertEqual(graph(tool, *argv("1.902")), graph(tool, *argv("1.9019")), tool)
+            self.assertNotEqual(graph(tool, *argv("1.92")), graph(tool, *argv("1.9019")), tool)
+        out = DIR / "ms_freeze.mp4"
+        script("freeze.py", src, "--at", "1.902", "--hold", "1", "--overwrite", "-o", out)
+        was, got = gray_frames(src), gray_frames(out)[70]  # a frame from the middle of the hold
+        self.assertGreater(psnr(got, was[57]), psnr(got, was[58]) + 3, "the held frame is the one at 1.9019 s")
 
     def test_a_wav_join_stays_a_lossless_copy(self):
         """PCM has no extradata at all; a "missing means incompatible" rule would have sent every
@@ -2753,6 +2800,104 @@ class DryRunOutputTests(unittest.TestCase):
             self.assertGreater(_common.probe(str(self.src))["duration"], 5)
         finally:
             STATE.dry_run = False
+
+
+class CopySpanTests(unittest.TestCase):
+    """#620: a stream copy is verified against the span its source's keyframes allow, not against a
+    tolerance, and the result says where it landed. GOP 12 at 25 fps puts keyframes every 0.48 s
+    (0.96, 1.44, ...), so a start of 1.4 snaps to 0.96 and a start of 1.0 to 0.96 too."""
+
+    @classmethod
+    def setUpClass(cls):
+        DIR.mkdir(parents=True, exist_ok=True)
+        cls.src = DIR / "span_gop12_25.mp4"
+        if not cls.src.exists():
+            sh("ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=10",
+               "-f", "lavfi", "-i", "sine=f=440:d=10", "-c:v", "libx264", "-g", "12", "-keyint_min", "12",
+               "-sc_threshold", "0", "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", cls.src)
+
+    @staticmethod
+    def step(doc):
+        return next(s for s in doc["verification"] if s["step"] == "copy_span")
+
+    def test_a_copy_reports_where_it_landed_and_is_verified_against_that_span(self):
+        out = DIR / "span_single.mp4"
+        doc = cut_json(self.src, "--start", "1.4", "--end", "5.3", "--no-edit-list", "-o", out, "--overwrite")
+        self.assertEqual((doc["mode"], doc["requested_start"], doc["requested_end"]), ("copy", 1.4, 5.3))
+        (lo, hi), = doc["snapped_segments"]
+        self.assertAlmostEqual(lo, 0.96, places=3)  # the keyframe before 1.4
+        self.assertAlmostEqual(hi, 5.3, places=3)
+        step = self.step(doc)
+        self.assertEqual((step["ok"], step["provenance"]), (True, "input_premeasurement"))
+        self.assertAlmostEqual(step["expected"], hi - lo, places=3)
+        self.assertTrue(doc["verified"])
+        # against the written file: its frames span the snapped window, a frame's step to spare
+        pts = sorted(frame_pts(out))
+        self.assertLessEqual(abs((pts[-1] + 0.04 - pts[0]) - (hi - lo)), 0.04 + 1e-6)
+        # 0.44 s from the request: more than COPY_DRIFT_WARN, so --accurate is suggested
+        warned = [w for w in doc["diagnostics"]["warnings"] if w["code"] == "copy_drift_large"]
+        self.assertEqual(len(warned), 1, doc.get("diagnostics"))
+        self.assertAlmostEqual(warned[0]["seconds"], 0.44, places=2)
+        self.assertIn("--accurate", warned[0]["message"])
+
+    def test_a_copy_that_lands_where_asked_says_so_and_does_not_warn(self):
+        doc = cut_json(self.src, "--start", "1.0", "--end", "4.0", "-o", DIR / "span_edit_list.mp4", "--overwrite")
+        self.assertTrue(doc["edit_list"])
+        self.assertEqual(doc["snapped_segments"], [[1.0, 4.0]])
+        self.assertTrue(doc["verified"])
+        self.assertNotIn("copy_drift_large", [w["code"] for w in (doc.get("diagnostics") or {}).get("warnings", [])])
+
+    def test_a_segments_copy_is_judged_by_its_snapped_parts_not_by_the_tolerance(self):
+        out = DIR / "span_segments.mp4"
+        doc = cut_json(self.src, "--segments", "1.0-4.0,6.0-8.0", "-o", out, "--overwrite")
+        self.assertEqual(doc["mode"], "copy")
+        self.assertEqual([[round(i, 2), round(o, 2)] for i, o in doc["snapped_segments"]], [[0.96, 4.0], [5.76, 8.0]])
+        step = self.step(doc)
+        # the older step still bounds the total against the request (--tolerance, user_specified)
+        total = next(s for s in doc["verification"] if s["step"] == "cut_total_duration")
+        self.assertEqual((total["ok"], total["provenance"], total["expected"]), (True, "user_specified", 5.0))
+        # 3.04 + 2.24 s of picture: the parts' keyframe spans, not the 5.0 s asked for
+        self.assertAlmostEqual(step["expected"], 5.28, places=3)
+        self.assertEqual((step["ok"], step["provenance"]), (True, "input_premeasurement"))
+        self.assertLess(step["tolerance"], 0.2, "derived from the frame time, not --tolerance's 0.5")
+        self.assertEqual(len(frame_pts(out)), 132)  # the frames the keyframes allow
+
+    def test_a_written_file_that_misses_the_snapped_span_is_not_verified(self):
+        """The copy is cut for half the length its keyframes allow (the copy command's -t halved
+        under --tolerance -1, which keeps what lands): the file is valid, but not the one planned."""
+        mock_short = (
+            "import sys\n"
+            "sys.path.insert(0, sys.argv[1])\n"
+            "import cut\n"
+            "real = cut.run\n"
+            "def run(cmd, *a, **k):\n"
+            "    cmd = [str(c) for c in cmd]\n"
+            "    if '-t' in cmd and '-c' in cmd and cmd[cmd.index('-c') + 1] == 'copy':\n"
+            "        i = cmd.index('-t')\n"
+            "        cmd[i + 1] = '%.6f' % (float(cmd[i + 1]) / 2)\n"
+            "    return real(cmd, *a, **k)\n"
+            "cut.run = run\n"
+            "sys.argv = ['cut.py'] + sys.argv[2:]\n"
+            "sys.exit(cut.main())\n")
+        out = DIR / "span_short.mp4"
+        proc = sh(sys.executable, "-c", mock_short, SCRIPTS, self.src, "--start", "1.0", "--end", "5.0",
+                  "--tolerance", "-1", "-o", out, "--overwrite", "--json")
+        doc = json.loads(proc.stdout)
+        self.assertEqual((doc["mode"], doc["status"]), ("copy", "completed"))
+        step = self.step(doc)
+        self.assertFalse(step["ok"])
+        self.assertAlmostEqual(step["expected"], 4.0, places=3)
+        self.assertLess(step["measured"], 2.2)
+        self.assertEqual(step["attribution"], "unresolved")
+        self.assertFalse(doc["verified"])
+        self.assertTrue(any("--accurate" in n for n in doc["notes"]))
+        # the file on disk is what the step measured
+        self.assertLess(probe(str(out))["video"]["duration"], 2.2)
+
+    def test_an_accurate_cut_has_no_snap_to_report(self):
+        doc = cut_json(self.src, "--start", "1.4", "--end", "5.3", "--accurate", "-o", DIR / "span_accurate.mp4", "--overwrite")
+        self.assertIsNone(doc["snapped_segments"])
+        self.assertNotIn("copy_span", [s["step"] for s in doc["verification"]])
 
 
 if __name__ == "__main__":
