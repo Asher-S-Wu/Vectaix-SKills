@@ -365,6 +365,15 @@
       "installedAt": "2026-11-27T16:29:50.195Z",
       "updatedAt": "2026-11-27T16:29:50.195Z"
     },
+    "video-explainer": {
+      "source": "petergyang/video-explainer",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/petergyang/video-explainer.git",
+      "skillPath": "skills/video-explainer/SKILL.md",
+      "skillFolderHash": "2a2693a56d4272c93e0729d810190dc59e55623d",
+      "installedAt": "2026-11-28T16:38:01.647Z",
+      "updatedAt": "2026-11-28T16:38:01.647Z"
+    },
     "remotion-license": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
