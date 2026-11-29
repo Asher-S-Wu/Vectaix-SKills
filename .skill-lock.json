@@ -364,6 +364,52 @@
       "skillFolderHash": "2e97e6169a2eaabb8215a3c374c9ff0c1607c560",
       "installedAt": "2026-11-27T16:29:50.195Z",
       "updatedAt": "2026-11-27T16:29:50.195Z"
+    },
+    "remotion-license": {
+      "source": "remotion-dev/skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/remotion-dev/skills.git",
+      "skillPath": "skills/remotion-license/SKILL.md",
+      "skillFolderHash": "cf25800d446a764192a1f8284613ccb8af1f3b07",
+      "installedAt": "2026-11-29T16:07:47.559Z",
+      "updatedAt": "2026-11-29T16:07:47.559Z"
+    },
+    "papercraft": {
+      "source": "xikhar/papercraft",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/xikhar/papercraft.git",
+      "skillPath": "skills/papercraft/SKILL.md",
+      "skillFolderHash": "e65a6e178bb3822e36f4bb30718c85e701d8ecc2",
+      "installedAt": "2026-11-29T16:08:11.323Z",
+      "updatedAt": "2026-11-29T16:08:11.323Z"
+    },
+    "anidoodle": {
+      "source": "alexgreensh/anidoodle",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/alexgreensh/anidoodle.git",
+      "skillPath": "skills/anidoodle/SKILL.md",
+      "skillFolderHash": "9b4556d5b8c48a471602a6843b8930a70a598c0c",
+      "installedAt": "2026-11-29T16:08:37.331Z",
+      "updatedAt": "2026-11-29T16:08:37.331Z"
+    },
+    "unslop": {
+      "source": "heydamir/unslop",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/heydamir/unslop.git",
+      "skillPath": "skills/unslop/SKILL.md",
+      "skillFolderHash": "3fce70c3ed332b29df5c0ac7ea785a809fdbd48d0e109de5289ae0bfbd3d51a9",
+      "installedAt": "2026-11-29T16:08:44.213Z",
+      "updatedAt": "2026-11-29T16:08:44.213Z"
+    },
+    "hallmark": {
+      "source": "Nutlope/hallmark",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/Nutlope/hallmark.git",
+      "skillPath": "skills/hallmark/SKILL.md",
+      "skillFolderHash": "fc2c1acfe7c57734c16f1565f24e8074db2898616723a9f7b75b99fe0e51067c",
+      "pluginName": "hallmark",
+      "installedAt": "2026-11-29T16:08:59.342Z",
+      "updatedAt": "2026-11-29T16:08:59.342Z"
     }
   },
   "dismissed": {}
