@@ -2,6 +2,7 @@
 !/.gitignore
 !/.skill-lock.json
 !/skills/
+/skills/ego-browser/
 
 .DS_Store
 __pycache__/
