@@ -419,6 +419,15 @@
       "pluginName": "hallmark",
       "installedAt": "2026-11-29T16:08:59.342Z",
       "updatedAt": "2026-11-29T16:08:59.342Z"
+    },
+    "apple-design": {
+      "source": "dickwu/apple-design-skill",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/dickwu/apple-design-skill.git",
+      "skillPath": "SKILL.md",
+      "skillFolderHash": "ab027f02f51572fcf494cbc182dd26b888a1d2bd",
+      "installedAt": "2026-12-02T16:43:21.111Z",
+      "updatedAt": "2026-12-02T16:43:21.111Z"
     }
   },
   "dismissed": {}
