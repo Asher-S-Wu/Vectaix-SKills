@@ -120,114 +120,6 @@
       "installedAt": "2026-10-17T09:31:52.603Z",
       "updatedAt": "2026-12-02T17:26:51.086Z"
     },
-    "remotion-best-practices": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "skillFolderHash": "1b28c48c02369815d9d8f66de7f4fd2c964ce709",
-      "installedAt": "2026-10-30T06:36:58.035Z",
-      "updatedAt": "2026-12-02T17:27:09.767Z"
-    },
-    "remotion-captions": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-captions/SKILL.md",
-      "skillFolderHash": "6621c531c8dbd6f2a45cf7a22ad98c63dc081dca",
-      "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-12-02T17:27:12.868Z"
-    },
-    "remotion-create": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-create/SKILL.md",
-      "skillFolderHash": "6891fd8284eca93abd58051802e4b50ca7bcf991",
-      "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-12-02T17:27:19.983Z"
-    },
-    "remotion-docs": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-docs/SKILL.md",
-      "skillFolderHash": "03b3e1b581906b10993da4a6de388cf45ca4a75b",
-      "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-12-02T17:27:23.098Z"
-    },
-    "remotion-interactivity": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-interactivity/SKILL.md",
-      "skillFolderHash": "f9c90e3e6dc88628a749dba8c1bb5be9f8a31d4e",
-      "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-12-02T17:27:26.268Z"
-    },
-    "remotion-maps": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-maps/SKILL.md",
-      "skillFolderHash": "c5c32e00ff37b12ec4f6b6132e38a4e9ac83b92e",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:27:31.611Z"
-    },
-    "remotion-markup": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-markup/SKILL.md",
-      "skillFolderHash": "4577c29aa5a8d091fd852708d8284f544c454e43",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:27:40.119Z"
-    },
-    "remotion-multimedia": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-multimedia/SKILL.md",
-      "skillFolderHash": "852c64445a3af4b4afd103c83088bb968823a198",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:27:42.981Z"
-    },
-    "remotion-render": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-render/SKILL.md",
-      "skillFolderHash": "eb43d3376d5f4d4fa709b2969fb46129d8eb2558",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:27:46.242Z"
-    },
-    "remotion-saas": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-saas/SKILL.md",
-      "skillFolderHash": "290c0ae7c0f08907b11118806506be2c626bb3b625d5ded7dac8011d174031bc",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:27:53.959Z"
-    },
-    "remotion-studio": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-studio/SKILL.md",
-      "skillFolderHash": "7c2663575805a02aa5ea5ac83732456556eeb53fc20fc907405c6df5282628e5",
-      "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-12-02T17:28:01.571Z"
-    },
-    "remotion-upgrade": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-upgrade/SKILL.md",
-      "skillFolderHash": "10d93e4d03ed176fbcc61eb45d16d88f3e31a1ac5586de026ce4332127f5ed33",
-      "installedAt": "2026-10-30T06:36:58.038Z",
-      "updatedAt": "2026-12-02T17:28:09.041Z"
-    },
     "academic-humanizer": {
       "source": "AIScientists-Dev/academic-humanizer",
       "sourceType": "github",
@@ -374,15 +266,6 @@
       "installedAt": "2026-11-28T16:38:01.647Z",
       "updatedAt": "2026-11-28T16:38:01.647Z"
     },
-    "remotion-license": {
-      "source": "remotion-dev/skills",
-      "sourceType": "github",
-      "sourceUrl": "https://github.com/remotion-dev/skills.git",
-      "skillPath": "skills/remotion-license/SKILL.md",
-      "skillFolderHash": "06a510d394e241fb4c702119edcd89aaca0a14c2da4ea36305d29ed1f891936e",
-      "installedAt": "2026-11-29T16:07:47.559Z",
-      "updatedAt": "2026-12-02T17:28:16.772Z"
-    },
     "papercraft": {
       "source": "xikhar/papercraft",
       "sourceType": "github",
@@ -428,6 +311,33 @@
       "skillFolderHash": "ab027f02f51572fcf494cbc182dd26b888a1d2bd",
       "installedAt": "2026-12-02T16:43:21.111Z",
       "updatedAt": "2026-12-02T16:43:21.111Z"
+    },
+    "auto-empirical-research-skills": {
+      "source": "brycewang-stanford/Auto-Empirical-Research-Skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/brycewang-stanford/Auto-Empirical-Research-Skills.git",
+      "skillPath": "SKILL.md",
+      "skillFolderHash": "c72de90b38912047391c60368a14843168e11fbe61298feb22c9312f894af52a",
+      "installedAt": "2026-12-02T19:49:18.014Z",
+      "updatedAt": "2026-12-02T19:49:18.014Z"
+    },
+    "lieflat-gongwen": {
+      "source": "larashero3-dotcom/lieflat-gongwen",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/larashero3-dotcom/lieflat-gongwen.git",
+      "skillPath": "SKILL.md",
+      "skillFolderHash": "e9342a91398170c300ec6a0942a12428a25c3259f0481af32a371d75106c8bec",
+      "installedAt": "2026-12-02T20:01:46.756Z",
+      "updatedAt": "2026-12-02T20:01:46.756Z"
+    },
+    "lemo-opuscar": {
+      "source": "lemomo-ai/lemo-opuscar",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/lemomo-ai/lemo-opuscar.git",
+      "skillPath": "plugin/skills/lemo-opuscar/SKILL.md",
+      "skillFolderHash": "aa4ebf3e8f6bc626ccfdb6b7b9501937956bf19cb39da88eb88d9a33934f72a7",
+      "installedAt": "2026-12-02T20:02:26.851Z",
+      "updatedAt": "2026-12-02T20:02:26.851Z"
     }
   },
   "dismissed": {}
