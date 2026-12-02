@@ -116,117 +116,117 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/Vincentwei1021/video-shotcraft.git",
       "skillPath": "SKILL.md",
-      "skillFolderHash": "eba0aaeecc0788596370be033003cff9ef67162df4cac0ceb37da39157557946",
+      "skillFolderHash": "4f1fa2d735fae349f40500d9b77d4d478cc56609",
       "installedAt": "2026-10-17T09:31:52.603Z",
-      "updatedAt": "2026-11-28T07:31:09.587Z"
+      "updatedAt": "2026-12-02T17:26:51.086Z"
     },
     "remotion-best-practices": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-best-practices/SKILL.md",
-      "skillFolderHash": "769fbbcce0d6ec89de602ca8da0c90fcec58bd67",
+      "skillFolderHash": "1b28c48c02369815d9d8f66de7f4fd2c964ce709",
       "installedAt": "2026-10-30T06:36:58.035Z",
-      "updatedAt": "2026-11-28T07:18:53.559Z"
+      "updatedAt": "2026-12-02T17:27:09.767Z"
     },
     "remotion-captions": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-captions/SKILL.md",
-      "skillFolderHash": "5516dc220d498ca58b0341bb83e175e0753fa9af",
+      "skillFolderHash": "6621c531c8dbd6f2a45cf7a22ad98c63dc081dca",
       "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-11-28T07:18:57.818Z"
+      "updatedAt": "2026-12-02T17:27:12.868Z"
     },
     "remotion-create": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-create/SKILL.md",
-      "skillFolderHash": "0a0d84817fa23a38581b97e6d648e8c431ea5efe",
+      "skillFolderHash": "6891fd8284eca93abd58051802e4b50ca7bcf991",
       "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-11-28T07:19:00.604Z"
+      "updatedAt": "2026-12-02T17:27:19.983Z"
     },
     "remotion-docs": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-docs/SKILL.md",
-      "skillFolderHash": "b8e64936de06bed3cd506d3a9d2a5b972d944763",
+      "skillFolderHash": "03b3e1b581906b10993da4a6de388cf45ca4a75b",
       "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-11-28T07:19:03.687Z"
+      "updatedAt": "2026-12-02T17:27:23.098Z"
     },
     "remotion-interactivity": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-interactivity/SKILL.md",
-      "skillFolderHash": "8a12ebcf58cc793e91ad80e57224f819d3690a88",
+      "skillFolderHash": "f9c90e3e6dc88628a749dba8c1bb5be9f8a31d4e",
       "installedAt": "2026-10-30T06:36:58.036Z",
-      "updatedAt": "2026-11-28T07:19:06.552Z"
+      "updatedAt": "2026-12-02T17:27:26.268Z"
     },
     "remotion-maps": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-maps/SKILL.md",
-      "skillFolderHash": "f852df5588d87be2868d2f33b04a130b7603c07b",
+      "skillFolderHash": "c5c32e00ff37b12ec4f6b6132e38a4e9ac83b92e",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:09.824Z"
+      "updatedAt": "2026-12-02T17:27:31.611Z"
     },
     "remotion-markup": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-markup/SKILL.md",
-      "skillFolderHash": "3f3f4631c029c7adfdf832a65f7dbd1eea45eb96",
+      "skillFolderHash": "4577c29aa5a8d091fd852708d8284f544c454e43",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:13.527Z"
+      "updatedAt": "2026-12-02T17:27:40.119Z"
     },
     "remotion-multimedia": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-multimedia/SKILL.md",
-      "skillFolderHash": "304b99706e101d777f10ebf5f5d87448083adf80",
+      "skillFolderHash": "852c64445a3af4b4afd103c83088bb968823a198",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:16.349Z"
+      "updatedAt": "2026-12-02T17:27:42.981Z"
     },
     "remotion-render": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-render/SKILL.md",
-      "skillFolderHash": "059600fad71ac39077b5d4cd3af55961bba751a2",
+      "skillFolderHash": "eb43d3376d5f4d4fa709b2969fb46129d8eb2558",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:19.096Z"
+      "updatedAt": "2026-12-02T17:27:46.242Z"
     },
     "remotion-saas": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-saas/SKILL.md",
-      "skillFolderHash": "f4cbe02a1e8e8c4777f3547b77b3dc2916db5af0",
+      "skillFolderHash": "290c0ae7c0f08907b11118806506be2c626bb3b625d5ded7dac8011d174031bc",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:21.862Z"
+      "updatedAt": "2026-12-02T17:27:53.959Z"
     },
     "remotion-studio": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-studio/SKILL.md",
-      "skillFolderHash": "fb8ac6d870b13c7c72b7de28d1c784d56f008411",
+      "skillFolderHash": "7c2663575805a02aa5ea5ac83732456556eeb53fc20fc907405c6df5282628e5",
       "installedAt": "2026-10-30T06:36:58.037Z",
-      "updatedAt": "2026-11-28T07:19:24.540Z"
+      "updatedAt": "2026-12-02T17:28:01.571Z"
     },
     "remotion-upgrade": {
       "source": "remotion-dev/skills",
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-upgrade/SKILL.md",
-      "skillFolderHash": "b3eb14c302a4aaaf7e3d8584bc22d080d55a717f",
+      "skillFolderHash": "10d93e4d03ed176fbcc61eb45d16d88f3e31a1ac5586de026ce4332127f5ed33",
       "installedAt": "2026-10-30T06:36:58.038Z",
-      "updatedAt": "2026-11-28T07:19:27.261Z"
+      "updatedAt": "2026-12-02T17:28:09.041Z"
     },
     "academic-humanizer": {
       "source": "AIScientists-Dev/academic-humanizer",
@@ -251,9 +251,9 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/vibe-motion/sound.git",
       "skillPath": "SKILL.md",
-      "skillFolderHash": "50ce4be992cc8360280ee22cd1051eafc084079bdedac5b724b51bf8b4609432",
+      "skillFolderHash": "8d9b2fea1ec78ba39bda51f9d45a92b396c2e9e4d3e82b03d73f969c6da35b1d",
       "installedAt": "2026-11-06T13:26:16.718Z",
-      "updatedAt": "2026-11-28T07:31:33.652Z"
+      "updatedAt": "2026-12-02T17:28:33.873Z"
     },
     "motion-design": {
       "source": "LottieFiles/motion-design-skill",
@@ -288,63 +288,63 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/kajisho5/ffmpeg-skill.git",
       "skillPath": "SKILL.md",
-      "skillFolderHash": "624768ed15c9932ce866113b34e722621c5b3aca07f5a4380f3c1fb1a1957268",
+      "skillFolderHash": "a4a425613adb9fde74649dcdb8d3239e4c4454e82d87e403b13d4c1d9dae5784",
       "installedAt": "2026-11-20T16:02:02.291Z",
-      "updatedAt": "2026-11-28T07:34:30.429Z"
+      "updatedAt": "2026-12-02T17:31:15.399Z"
     },
     "hyperframes": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/hyperframes/SKILL.md",
-      "skillFolderHash": "abb919bb56eff67e8232a1fcefe7fa086b300a00d79083a813c448def602446a",
+      "skillFolderHash": "7fe5b21e3738beaf38f096b379e4899e5cdb5b37a4bba7a312fa999e540e36e2",
       "installedAt": "2026-11-20T16:12:19.200Z",
-      "updatedAt": "2026-11-28T07:20:53.910Z"
+      "updatedAt": "2026-12-02T17:33:40.466Z"
     },
     "hyperframes-cli": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/hyperframes-cli/SKILL.md",
-      "skillFolderHash": "2be1e4b9c43f376e8ca271496341c7151f04a3731b2845ba0fe59cb6a76470c9",
+      "skillFolderHash": "4d2cbd81a4d87cd732a0bc7b7c9dfdc2705ce27ae2d596b0b192de76681f49c6",
       "installedAt": "2026-11-20T16:12:19.244Z",
-      "updatedAt": "2026-11-28T07:21:59.098Z"
+      "updatedAt": "2026-12-02T17:34:40.625Z"
     },
     "hyperframes-registry": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/hyperframes-registry/SKILL.md",
-      "skillFolderHash": "473aa19b6f478f38d8bc708c2da4f9082fd6330045e1259e33e42ddaca9e7098",
+      "skillFolderHash": "7acb381821afd17997cc7b3f3539589493bfc8397d1e83531799eede2a8afe47",
       "installedAt": "2026-11-20T16:12:19.275Z",
-      "updatedAt": "2026-11-28T07:22:30.801Z"
+      "updatedAt": "2026-12-02T17:37:29.117Z"
     },
     "media-use": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/media-use/SKILL.md",
-      "skillFolderHash": "30322f3bcd4d8ecf83fb5e301eacd071672bf70de15ac1aa5e49dd1f937a95f9",
+      "skillFolderHash": "1f9d43f3eae4e02640e9936f788d05a974715711d58dd983e72bf9a7b7cfef3d",
       "installedAt": "2026-11-20T16:12:19.302Z",
-      "updatedAt": "2026-11-28T07:23:09.578Z"
+      "updatedAt": "2026-12-02T17:39:55.356Z"
     },
     "reverse-any-video": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/reverse-any-video/SKILL.md",
-      "skillFolderHash": "73ecc83b47e24f982d9572985852974e90e7d1fe802b49db40ce263f9832c264",
+      "skillFolderHash": "ce117718f96f404151db67eff2727c8649973123bfc6f8d81d17f7fc4db22cc5",
       "installedAt": "2026-11-20T16:12:19.325Z",
-      "updatedAt": "2026-11-28T07:23:53.983Z"
+      "updatedAt": "2026-12-02T17:43:37.917Z"
     },
     "style-sampling": {
       "source": "heygen-com/hyperframes",
       "sourceType": "github",
       "sourceUrl": "https://github.com/heygen-com/hyperframes.git",
       "skillPath": "skills/style-sampling/SKILL.md",
-      "skillFolderHash": "e39da54ac660f10034b87cbc90593137393d4b25d36a72ccf2bd6eaf9edc9cd5",
+      "skillFolderHash": "b14fbc06e24cd0e2800749cbae193b096a58ed8c",
       "installedAt": "2026-11-20T16:12:19.344Z",
-      "updatedAt": "2026-11-28T07:24:40.593Z"
+      "updatedAt": "2026-12-02T17:43:49.447Z"
     },
     "gemini-frontend-design": {
       "source": "google-gemini/demolab",
@@ -379,9 +379,9 @@
       "sourceType": "github",
       "sourceUrl": "https://github.com/remotion-dev/skills.git",
       "skillPath": "skills/remotion-license/SKILL.md",
-      "skillFolderHash": "cf25800d446a764192a1f8284613ccb8af1f3b07",
+      "skillFolderHash": "06a510d394e241fb4c702119edcd89aaca0a14c2da4ea36305d29ed1f891936e",
       "installedAt": "2026-11-29T16:07:47.559Z",
-      "updatedAt": "2026-11-29T16:07:47.559Z"
+      "updatedAt": "2026-12-02T17:28:16.772Z"
     },
     "papercraft": {
       "source": "xikhar/papercraft",

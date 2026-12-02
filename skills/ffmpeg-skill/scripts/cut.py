@@ -30,7 +30,7 @@ A start between frames begins on the next frame and may keep up to one frame of
 timestamp. The MP4 edit list hides the encoder priming, and a source whose audio
 starts late keeps that offset.
 
-A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or VideoToolbox under --hw;
+A re-encode keeps an SDR HEVC source HEVC (x265 8-bit BT.709, or the GPU under --hw;
 the default since 3.0.0), so a trimmed phone clip keeps its codec; --no-keep-hevc uses x264
 as every 2.x release did. Other SDR sources get x264 and an HDR or BT.2020 one x265 Main10,
 as every editing tool does. --codec overrides all of these.
@@ -63,7 +63,7 @@ from _common import (beat_grid, snap_points, decode_pcm_mono, rms_envelope, BEAT
 from _common import require_tool
 from _common.probe import PROBED_AUDIO, PROBED_VIDEO, TS_EXTS, probed_maps, sound_clock, several_av_streams, signatures_match, stream_signature
 from _common.runner import subtitle_codec_for, subtitle_container_holds, declare_time_map, segments_map, with_mapped_chapters
-from _common.decision import PAD_SOUND_FROM_ZERO, SEEK_MARGIN, delivered_rate, frame_rate, grid_at_or_after, stream_starts, on_frame as decision_on_frame
+from _common.decision import PAD_SOUND_FROM_ZERO, seek_margin, delivered_rate, frame_rate, grid_at_or_after, stream_starts, on_frame as decision_on_frame
 from _common.timeline import output_timecode_args
 from _common.emit import refuse, refuse_still
 from _common.words import parse_word_ranges, plan_word_ranges, read_word_list
@@ -1011,7 +1011,7 @@ def cut_one(src: str, start: float, end: float, dst: str, reencode: bool, crf: i
             # discards it from both streams alike. An input seek straight to `start` can land (the
             # MP4 demuxer seeks over its raw decode times) on a keyframe whose picture comes after
             # `start` and lose the frames before it (-ss 9.9 on a B-frame HEVC file began at 10.0).
-            m = min(SEEK_MARGIN, start)
+            m = seek_margin(meta, start)
             cmd = ffmpeg_base() + ["-ss", f"{start - m:.6f}", "-i", src, "-ss", f"{m:.6f}", "-t", f"{dur:.6f}"]
             cmd += stream_maps(meta, dst, copy=False)
             # a VFR source is conformed by the fps filter at the rate cfr_args() delivers: the
@@ -1241,7 +1241,7 @@ def _join_chunk(src: str, segments: List[Tuple[float, float]], dst: str, meta: d
         # in-band SPS going from untagged to bt470bg, say) made FFmpeg 8.1 rebuild the graph at
         # that input's buffer source and deadlock at 0% CPU (#316); the output's colour tags are
         # written explicitly (video_args), so the retag is a label here, not a conversion.
-        m = min(SEEK_MARGIN, s)
+        m = seek_margin(meta, s)
         cmd += ["-ss", f"{s - m:.6f}", "-t", f"{m + d + 1.0:.6f}", "-reinit_filter", "0", "-i", src]
         a, b, half = m, m + d, 0.0
         if has_v and rate:
@@ -1340,10 +1340,10 @@ def join_from_source(src: str, segments: List[Tuple[float, float]], dst: str, me
 
     chunks = encode_chunks()
     if not STATE.dry_run and STATE.hw and not signatures_match([join_signature(c) for c in chunks], ".mkv"):
-        # VideoToolbox refused some chunk and run() re-encoded that one on the CPU, so the chunks
+        # the GPU refused some chunk and run() re-encoded that one on the CPU, so the chunks
         # no longer match: encode them all on the CPU rather than refuse a join that can be made
         info("the GPU refused part of this join and the chunks came out mixed; re-encoding every chunk on the CPU")
-        STATE.hw_notes.append("the --segments join fell back to the CPU for every chunk after VideoToolbox refused one")
+        STATE.hw_notes.append("the --segments join fell back to the CPU for every chunk after the GPU refused one")
         # off for these encodes only: the result still reports that the GPU was asked for
         STATE.hw = False
         try:
@@ -1559,7 +1559,7 @@ def run_smart(args, segments, output: str, meta: dict, forced: List[str], hold_n
         try:
             doc = _smartcut.execute(args.input, segments, dst, meta, params, packets, args.crf, args.preset, tmp,
                                     vend=video_end(args.input, meta), gop_is_open=gop_is_open, landing=seek_keyframe,
-                                    origin=file_origin, declick=DECLICK_S, seek_margin=SEEK_MARGIN)
+                                    origin=file_origin, declick=DECLICK_S, seek_margin=seek_margin(meta, float("inf")))
         except _smartcut.SmartFallback as exc:
             return fallback(exc.reason, exc.code)
         if not STATE.dry_run:
@@ -1606,7 +1606,7 @@ def main() -> int:
                          "the picture starts at the keyframe before --start")
     kh = ap.add_mutually_exclusive_group()
     kh.add_argument("--keep-hevc", action="store_true",
-                    help="a re-encode of an SDR HEVC source stays HEVC (x265 8-bit BT.709; VideoToolbox under --hw); "
+                    help="a re-encode of an SDR HEVC source stays HEVC (x265 8-bit BT.709; the GPU under --hw); "
                          "the default since 3.0.0; --codec overrides it")
     kh.add_argument("--no-keep-hevc", action="store_true",
                     help="re-encode an SDR HEVC source with x264, as every 2.x release did (HDR still gets x265 Main10)")
