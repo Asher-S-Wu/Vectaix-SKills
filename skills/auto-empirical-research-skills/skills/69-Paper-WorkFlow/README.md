@@ -8,7 +8,7 @@
 
 ![Pipeline](https://img.shields.io/badge/pipeline-Stage_0%E2%80%939-4F46E5?style=flat&labelColor=0D1117)
 ![Gates](https://img.shields.io/badge/gates-method_%2B_draft_quality-4F46E5?style=flat&labelColor=0D1117)
-[![Rigor](https://img.shields.io/badge/rigor-43%2F43_executable_gates-16A34A?style=flat&labelColor=0D1117)](RIGOR.md)
+[![Rigor](https://img.shields.io/badge/rigor-42%2F42_executable_gates-16A34A?style=flat&labelColor=0D1117)](RIGOR.md)
 [![CI](https://github.com/brycewang-stanford/Paper-WorkFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brycewang-stanford/Paper-WorkFlow/actions/workflows/ci.yml)
 ![State](https://img.shields.io/badge/state-schema_v14-4F46E5?style=flat&labelColor=0D1117)
 ![Type](https://img.shields.io/badge/type-meta--orchestrator-4F46E5?style=flat&labelColor=0D1117)
@@ -30,7 +30,7 @@
 <table>
   <tr>
     <td align="center">
-      <a href="https://github.com/brycewang-stanford/StatsPAI"><img src="assets/statspai-logo.png" alt="StatsPAI" width="300" /></a>
+      <a href="https://copaper.ai"><img src="assets/copaper-logo.png" alt="CoPaper.AI" width="220" /></a>
     </td>
     <td width="56"></td>
     <td align="center">
@@ -39,7 +39,7 @@
   </tr>
 </table>
 
-<sub><strong>Stanford REAP × StatsPAI</strong> · 面向实证研究的产学 AI 工具箱 · Paper-WorkFlow 是其中的论文总编排器</sub>
+<sub><strong>Stanford REAP × CoPaper.AI</strong> · 面向实证研究的产学 AI 工具箱 · Paper-WorkFlow 是其中的论文总编排器</sub>
 
 </div>
 
@@ -78,9 +78,6 @@
 
 ## 一图看懂
 
-<p align="center"><img src="assets/workflow-flow.svg" alt="Paper-WorkFlow 动态流程图：从 Stage 0 走到 Stage 9，依次点亮方法闸门与初稿质量门，Stage 3 的每个设定都记入设定搜索台账" width="100%" /></p>
-
-
 一篇实证论文不是一段文字，而是一套工程：研究设计、数据 provenance、识别假设、估计脚本、表图、稿件、审稿回应和 replication package 必须互相咬合。
 Paper-WorkFlow 是这套工程的总编排器——它不亲自做每一步，而是在对的时点、用对的上下文、在对的人类决策点，把既有 skill、并行 subagent 和方法证据闸门串成一条完整 workflow。
 
@@ -114,8 +111,8 @@ flowchart TD
     A --> B --> C
     C --> QG{"初稿质量门<br/>7 维评分卡 · 达标才放行"}
     QG -.->|未达标 · 自动回炉| C
-    QG ==>|达标 = 通过质量门的初稿| D
-    D --> PAPER(["稿件与投稿材料 · main.tex + 投稿包"]):::io
+    QG ==>|达标 = 可投稿级初稿| D
+    D --> PAPER(["可投稿全文 · main.tex + 投稿包"]):::io
 
     classDef io fill:#4F46E5,stroke:#312E81,color:#fff,font-weight:bold;
     classDef gate fill:#FFF7ED,stroke:#D97706,color:#7C2D12,font-weight:bold,stroke-width:2px;
@@ -202,7 +199,6 @@ PDF 讲义里的技能地图已经合并到当前 README：`Paper-WorkFlow` 自�
 
 | 研究级标准 | 管什么（reviewer 会盯的） | 在哪生效 | 标准文件 |
 |---|---|---|---|
-| 设定搜索台账 | Agent 跑过的每个设定都记一行；搜出来的设定不得悄悄升为主结果；正文披露实际跑了多少个设定，主结果 p 值附带按搜索规模校正的上界。Agent 让岔路变便宜，这一层让岔路可计数 | Stage 3 出口、Stage 9 终审 | [design-risk-ledger.md § Specification-Search Ledger](references/design-risk-ledger.md) + `03_analysis/spec_search_ledger.csv` |
 | 样本与 estimand 审计 | 样本流失、变量构造、missingness/balance/overlap、cluster/weights 是否支撑目标 estimand | Stage 2→3 · 方法闸门 | [`empirical-audit.md`](references/empirical-audit.md) |
 | 方法证据标准 | 识别设计注册、按方法的最低证据包、稳健性矩阵、复现脚本 | Stage 3 · 方法闸门 | [`research-grade-methods.md`](references/research-grade-methods.md) |
 | 设计风险总账 | OVB、选择、bad controls、spillover/SUTVA、external validity、attrition、specification search 和选择性报告是否逐项关闭或降级 | Stage 1/3/5/8 · 方法闸门/质量门 | [`design-risk-ledger.md`](references/design-risk-ledger.md) + `03_analysis/design_risk_ledger.md` |
@@ -306,7 +302,7 @@ git clone https://github.com/brycewang-stanford/Paper-WorkFlow.git
 
 | 交互模式 | 含义 |
 |---|---|
-| `全自动` | 无人值守运行，只在最终交付时汇报；产出须经作者逐项审阅后才能用于投稿 |
+| `全自动` | 无人值守，只在最终交付时汇报 |
 | `阶段确认`（推荐） | 每阶段末给摘要卡，等你放行再进下一阶段 |
 | `全程交互` | 每个子 skill 跑自己原生的逐项审批，投稿前终版用 |
 
@@ -477,7 +473,6 @@ Paper-WorkFlow/
 │   ├── check_cn_claim_audit.py       # 中文数据源/期刊 claim 台账（_verification_log/）审计闸门
 │   ├── check_review_scorecard.py     # Draft Quality Gate 评分卡 L1/L2 机械校验
 │   ├── check_preregistration.py      # 预注册锁与 exploratory 标注校验
-│   ├── check_spec_search_ledger.py   # Agent 设定搜索台账：岔路计数与披露
 │   ├── check_manuscript_numbers.py   # 稿件数字锚定 + Stage 6→7 改写零漂移 + Stage 8→9 排版零漂移闸门
 │   ├── assemble_manuscript_docx.py   # 正文+表+图+参考文献 → 一份 Word 全文定稿（pandoc 或零依赖内置写入器）
 │   ├── check_deliverable_contract.py # 全文交付闸门：.docx 存在、表图不少、无未解析标记、状态不得比实物绿
@@ -564,10 +559,9 @@ Paper-WorkFlow/
 │   ├── init_workspace.sh             # 一键铺出工作区骨架（拒绝覆盖已存在路径）
 │   ├── workflow_state.template.json  # 进度状态文件模板（v10：含 orchestration + pipeline_status + integrity_audit + design_risk + evidence_governance + empirical_audit + analysis_backend + method_gate + quality_gate + replication_pack）
 │   ├── workflow.svg                  # 全流程流水线示意图
-│   ├── workflow-flow.svg             # 动态流程图（README 动图）
 │   ├── did_table.tex                 # 演示 · DiD 基准回归表（OLS / TWFE）
 │   ├── fig_event_study.png · fig_raw_trends.png   # 演示 · 事件研究 / 原始趋势图
-│   └── statspai-logo.png · copaper-logo.png · stanford-reap-logo.png · copaper-qrcode.png · copaper-wechat.jpg  # StatsPAI · CoPaper.AI · Stanford REAP 品牌物料
+│   └── copaper-logo.png · stanford-reap-logo.png · copaper-qrcode.png · copaper-wechat.jpg  # CoPaper.AI × Stanford REAP 品牌物料
 ├── _verification_log/                # 中文数据源/期刊 claim 核验台账（check_cn_claim_audit 闸门数据）
 ├── worklogs/                         # 维护期 worklog（月度质量目标 + 周度 recap）
 │
@@ -660,16 +654,16 @@ Paper-WorkFlow 是 [Auto-Empirical-Research-Skills](https://github.com/brycewang
 
 <br/>
 
-### 从研究想法到带复现包的初稿
+### 从一句话想法到可投稿全文
 
-<sub>流水线编排中间的步骤，每个决策点仍由你拍板。如果它帮到你，欢迎点个 ⭐ Star。</sub>
+<sub>让流水线替你跑完中间那一百步。如果它帮到你，欢迎点个 ⭐ Star。</sub>
 
 <br/>
 
 <table>
   <tr>
     <td align="center">
-      <a href="https://github.com/brycewang-stanford/StatsPAI"><img src="assets/statspai-logo.png" alt="StatsPAI" width="270" /></a>
+      <a href="https://copaper.ai"><img src="assets/copaper-logo.png" alt="CoPaper.AI" width="200" /></a>
     </td>
     <td width="40"></td>
     <td align="center">
@@ -678,7 +672,7 @@ Paper-WorkFlow 是 [Auto-Empirical-Research-Skills](https://github.com/brycewang
   </tr>
 </table>
 
-<sub><strong>Stanford REAP × StatsPAI</strong> · 面向实证研究的产学 AI 工具箱</sub>
+<sub><strong>Stanford REAP × CoPaper.AI</strong> · 面向实证研究的产学 AI 工具箱</sub>
 
 <br/>
 
@@ -699,13 +693,3 @@ Paper-WorkFlow 是 [Auto-Empirical-Research-Skills](https://github.com/brycewang
 由 <a href="https://copaper.ai"><strong>CoPaper.AI</strong></a> 维护，孵化于 <a href="https://sccei.fsi.stanford.edu/reap"><strong>Stanford REAP / SCCEI</strong></a> · 实证研究 AI 助手
 
 </div>
-
-<!-- BEGIN statspai-ecosystem (generated from brycewang-stanford/ecosystem.json) -->
-
-## StatsPAI ecosystem
-
-- **Library.** [StatsPAI](https://github.com/brycewang-stanford/StatsPAI) (causal inference and econometrics in Python, checked against R and Stata)
-- **Tools and evidence.** [stata-code](https://github.com/brycewang-stanford/stata-code) (lets coding agents, Jupyter and VS Code drive Stata) · [statspai-book](https://github.com/brycewang-stanford/statspai-book) (online book, in progress) · [awesome-econometric-books-with-code](https://github.com/brycewang-stanford/awesome-econometric-books-with-code) (twelve textbooks redone in Python, checked against Stata) · [p-hacking-skills](https://github.com/brycewang-stanford/p-hacking-skills) (measures specification search by coding agents)
-- **Skills and workflows.** [Auto-Empirical-Research-Skills](https://github.com/brycewang-stanford/Auto-Empirical-Research-Skills) (agent skills for empirical research) · [Awesome-Journal-Skills](https://github.com/brycewang-stanford/Awesome-Journal-Skills) (journal-specific skill packs) · [Free-Research-Crew](https://github.com/brycewang-stanford/Free-Research-Crew) (a crew of RA agents, you stay the PI) · [Paper-WorkFlow](https://github.com/brycewang-stanford/Paper-WorkFlow) (staged workflow from idea to draft)
-
-<!-- END statspai-ecosystem -->

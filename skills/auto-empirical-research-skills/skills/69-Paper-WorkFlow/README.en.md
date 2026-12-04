@@ -8,7 +8,7 @@
 
 ![Pipeline](https://img.shields.io/badge/pipeline-Stage_0%E2%80%939-4F46E5?style=flat&labelColor=0D1117)
 ![Gates](https://img.shields.io/badge/gates-method_%2B_draft_quality-4F46E5?style=flat&labelColor=0D1117)
-[![Rigor](https://img.shields.io/badge/rigor-43%2F43_executable_gates-16A34A?style=flat&labelColor=0D1117)](RIGOR.md)
+[![Rigor](https://img.shields.io/badge/rigor-42%2F42_executable_gates-16A34A?style=flat&labelColor=0D1117)](RIGOR.md)
 [![CI](https://github.com/brycewang-stanford/Paper-WorkFlow/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brycewang-stanford/Paper-WorkFlow/actions/workflows/ci.yml)
 ![State](https://img.shields.io/badge/state-schema_v14-4F46E5?style=flat&labelColor=0D1117)
 ![Type](https://img.shields.io/badge/type-meta--orchestrator-4F46E5?style=flat&labelColor=0D1117)
@@ -30,7 +30,7 @@
 <table>
   <tr>
     <td align="center">
-      <a href="https://github.com/brycewang-stanford/StatsPAI"><img src="assets/statspai-logo.png" alt="StatsPAI" width="300" /></a>
+      <a href="https://copaper.ai"><img src="assets/copaper-logo.png" alt="CoPaper.AI" width="220" /></a>
     </td>
     <td width="56"></td>
     <td align="center">
@@ -39,7 +39,7 @@
   </tr>
 </table>
 
-<sub><strong>Stanford REAP × StatsPAI</strong> · An academic–industrial AI toolkit for empirical research · Paper-WorkFlow is its manuscript-level orchestrator</sub>
+<sub><strong>Stanford REAP × CoPaper.AI</strong> · An academic–industrial AI toolkit for empirical research · Paper-WorkFlow is its manuscript-level orchestrator</sub>
 
 </div>
 
@@ -75,9 +75,6 @@ retrospective contradictions, and incomplete submissions. This tests software in
 For a complete run, use the [parent repository](https://github.com/brycewang-stanford/Auto-Empirical-Research-Skills), which contains the 47 orchestrated sub-skills. Stage 9 can also use [Awesome Journal Skills (AJS)](https://github.com/brycewang-stanford/Awesome-Journal-Skills) as an optional adapter for journal-specific fit, house style, and submission preflight. AJS is not included in the 47 built-in skills and never replaces official journal rules or the research gates. A standalone clone can execute the built-in references with the main agent; external sub-skills are optional enhancements. Data access, literature-search capability, and an appropriate Python/StatsPAI, Stata, or R backend are still required. Authors remain responsible for data compliance, identification validity, factual citations, and the submission decision.
 
 ## Mental Model
-
-<p align="center"><img src="assets/workflow-flow.svg" alt="Animated Paper-WorkFlow pipeline: a token travels Stage 0 to 9, lights the Method Gate and Draft Gate, and logs every specification in the spec-search ledger" width="100%" /></p>
-
 
 An empirical paper is not just prose. It is an auditable research system: design, data provenance, identification assumptions, estimation scripts, tables, figures, draft, reviewer response, and replication package must agree with each other.
 
@@ -124,8 +121,8 @@ flowchart TD
     A --> B --> C
     C --> QG{"Draft Quality Gate<br/>7-dimension scorecard"}
     QG -.->|below bar · auto-rework| C
-    QG ==>|pass = draft that cleared the gate| D
-    D --> PAPER(["Manuscript and submission materials · main.tex + package"]):::io
+    QG ==>|pass = submission-ready draft| D
+    D --> PAPER(["Submission-ready paper · main.tex + package"]):::io
 
     classDef io fill:#4F46E5,stroke:#312E81,color:#fff,font-weight:bold;
     classDef gate fill:#FFF7ED,stroke:#D97706,color:#7C2D12,font-weight:bold,stroke-width:2px;
@@ -137,7 +134,7 @@ flowchart TD
 ```
 
 > [!IMPORTANT]
-> **Two hard gates, not vibes.** A Method Gate fires after Stage 3 (identification + robustness) and a Draft Quality Gate after Stage 7 (writing + reproducibility). Either failure routes back to the weakest stage automatically. Passing both means the draft cleared the workflow's own checks; the author still reviews it before any submission. Stage 0 (Intake & Setup) runs silently up front: workspace, entry routing, interaction tier, state file.
+> **Two hard gates, not vibes.** A Method Gate fires after Stage 3 (identification + robustness) and a Draft Quality Gate after Stage 7 (writing + reproducibility). Either failure routes back to the weakest stage automatically — passing both is what "submission-ready" means here. Stage 0 (Intake & Setup) runs silently up front: workspace, entry routing, interaction tier, state file.
 
 ## Why an Orchestrator, Not Another Writing Tool
 
@@ -204,7 +201,6 @@ Finishing stages is not enough. The workflow enforces explicit standards that re
 | Sample and estimand audit | Sample attrition, variable construction, missingness/balance/overlap, cluster/weights | Stage 2-3 Method Gate | [empirical-audit.md](references/empirical-audit.md) |
 | Method evidence | Identification registry, method-specific diagnostics, robustness matrix, reproducible scripts | Stage 3 Method Gate | [research-grade-methods.md](references/research-grade-methods.md) |
 | Design risk ledger | Whether OVB, selection, bad controls, spillovers/SUTVA, external validity, attrition, specification search, and selective reporting are closed or downgraded | Stages 1/3/5/8 Method Gate / Quality Gate | [design-risk-ledger.md](references/design-risk-ledger.md) + `03_analysis/design_risk_ledger.md` |
-| Specification-search ledger | Every specification an agent runs is logged; a searched spec cannot become the headline silently; the paper discloses how many specs were run, and headline p-values carry a search-adjusted bound. Agents make forking paths cheap; this makes them countable | Stage 3 exit, Stage 9 final | [design-risk-ledger.md § Specification-Search Ledger](references/design-risk-ledger.md) + `03_analysis/spec_search_ledger.csv` |
 | Claim governance | Whether each manuscript claim is backed by an estimand, result, robustness artifact, exhibit, and script, and whether wording stays within the design card's allowed strength | Stage 3-9 Method Gate / Quality Gate / final submission check | [design-gate-cards.md](references/design-gate-cards.md) + `00_meta/evidence_ledger.md` |
 | Claim integrity audit | Whether numbers, citations, causal wording, and forbidden wording in the manuscript are faithful to the evidence ledger, source text, and project estimates | Stage 7-8 / Stage 9 Quality Gate / final submission check | [integrity-and-claim-audit.md](references/integrity-and-claim-audit.md) + `00_meta/claim_integrity_audit.md` |
 | Citation and temporal integrity | Whether citations exist, match the intended source/version, avoid retracted results, and avoid look-ahead, vintage, or sample-period overreach | Stages 1/2/5/9 Quality Gate / final submission check | [citation-and-temporal-integrity.md](references/citation-and-temporal-integrity.md) + `00_meta/citation_integrity_log.md` |
@@ -274,7 +270,7 @@ The interaction mode controls **how often it stops to ask you**:
 
 | Mode | Meaning |
 |---|---|
-| `auto` | Unattended run that reports at final delivery; the author must review the output before any submission |
+| `auto` | Runs without mid-stage approval and reports at final delivery |
 | `stage-confirm` | Recommended default; each stage ends with a summary card and waits for approval |
 | `interactive` | Lets each underlying skill use its native approval flow |
 
@@ -409,7 +405,6 @@ Paper-WorkFlow/
 │   ├── check_cn_claim_audit.py
 │   ├── check_review_scorecard.py
 │   ├── check_preregistration.py
-│   ├── check_spec_search_ledger.py
 │   ├── check_manuscript_numbers.py
 │   ├── assemble_manuscript_docx.py
 │   ├── check_deliverable_contract.py
@@ -497,10 +492,9 @@ Paper-WorkFlow/
 │   ├── init_workspace.sh
 │   ├── workflow_state.template.json
 │   ├── workflow.svg
-│   ├── workflow-flow.svg
 │   ├── did_table.tex
 │   ├── fig_event_study.png · fig_raw_trends.png
-│   └── statspai-logo.png · copaper-logo.png · stanford-reap-logo.png · copaper-qrcode.png · copaper-wechat.jpg
+│   └── copaper-logo.png · stanford-reap-logo.png · copaper-qrcode.png · copaper-wechat.jpg
 ├── _verification_log/
 ├── worklogs/
 └── did_demo.ipynb
@@ -604,16 +598,16 @@ This package is released under the [MIT License](LICENSE). Child skills from mix
 
 <br/>
 
-### From a research idea to a draft with a replication package
+### From a one-line idea to a submission-ready manuscript
 
-<sub>The pipeline orchestrates the steps in between, and you make the call at every decision point. If it helps, please drop a ⭐ Star.</sub>
+<sub>Let the pipeline run the hundred steps in between. If it helps, please drop a ⭐ Star.</sub>
 
 <br/>
 
 <table>
   <tr>
     <td align="center">
-      <a href="https://github.com/brycewang-stanford/StatsPAI"><img src="assets/statspai-logo.png" alt="StatsPAI" width="270" /></a>
+      <a href="https://copaper.ai"><img src="assets/copaper-logo.png" alt="CoPaper.AI" width="200" /></a>
     </td>
     <td width="40"></td>
     <td align="center">
@@ -622,7 +616,7 @@ This package is released under the [MIT License](LICENSE). Child skills from mix
   </tr>
 </table>
 
-<sub><strong>Stanford REAP × StatsPAI</strong> · An academic–industrial AI toolkit for empirical research</sub>
+<sub><strong>Stanford REAP × CoPaper.AI</strong> · An academic–industrial AI toolkit for empirical research</sub>
 
 <br/>
 
@@ -643,13 +637,3 @@ This package is released under the [MIT License](LICENSE). Child skills from mix
 Maintained by <a href="https://copaper.ai"><strong>CoPaper.AI</strong></a>, incubated at <a href="https://sccei.fsi.stanford.edu/reap"><strong>Stanford REAP / SCCEI</strong></a> · AI Assistant for Empirical Research
 
 </div>
-
-<!-- BEGIN statspai-ecosystem (generated from brycewang-stanford/ecosystem.json) -->
-
-## StatsPAI ecosystem
-
-- **Library.** [StatsPAI](https://github.com/brycewang-stanford/StatsPAI) (causal inference and econometrics in Python, checked against R and Stata)
-- **Tools and evidence.** [stata-code](https://github.com/brycewang-stanford/stata-code) (lets coding agents, Jupyter and VS Code drive Stata) · [statspai-book](https://github.com/brycewang-stanford/statspai-book) (online book, in progress) · [awesome-econometric-books-with-code](https://github.com/brycewang-stanford/awesome-econometric-books-with-code) (twelve textbooks redone in Python, checked against Stata) · [p-hacking-skills](https://github.com/brycewang-stanford/p-hacking-skills) (measures specification search by coding agents)
-- **Skills and workflows.** [Auto-Empirical-Research-Skills](https://github.com/brycewang-stanford/Auto-Empirical-Research-Skills) (agent skills for empirical research) · [Awesome-Journal-Skills](https://github.com/brycewang-stanford/Awesome-Journal-Skills) (journal-specific skill packs) · [Free-Research-Crew](https://github.com/brycewang-stanford/Free-Research-Crew) (a crew of RA agents, you stay the PI) · [Paper-WorkFlow](https://github.com/brycewang-stanford/Paper-WorkFlow) (staged workflow from idea to draft)
-
-<!-- END statspai-ecosystem -->
